@@ -22,7 +22,7 @@ geldar-69. Never run two steps at once, and never skip ahead.
 
 Run the steps in this order, each one only after its owner "go" and the previous step's expected output:
 
-1. N0, N1, N1b, N1a, N3a, N2, N3b, N3c (node environment values), N4, N5, N6, N7
+1. N0, N1, N1b, N1a, N3a (six-file copy and images), N2, N3b, N3c (node environment values), N4, N5, N6, N7
 2. The Caddy runbook [nf-mcp-caddy.md](nf-mcp-caddy.md): one board-proxy restart, with DNS in place and the owner's approval
 3. Held packet 4: hand the ids and tokens to scriptorium, once kit 0.3.0 and the Mind-host CPU measurement are in. The MCP URL
    form is `https://mcp.neoforge.<domain>/p/<life-dash-id>`
@@ -30,13 +30,13 @@ Run the steps in this order, each one only after its owner "go" and the previous
 ## Rules for every step
 
 - The ops account is uid 1001. Export `NF_SERVICE_UID=1001` and `NF_SECRETS_DIR=<node secrets-nf directory>` in the shell first.
-  Run commands from the node checkout (`<node checkout>`).
+  Run commands from the node tree (`<node tree>`), the directory that holds `compose/`.
 - Use `DEPLOY_DRY_RUN=1` first wherever the script supports it.
 - Never print the contents of a secret file. Use `test -s`, `stat -c '%a %U'`, or `sha256sum` to check a file.
 - Never run `docker compose down`, anything with `--volumes`, or any recreate that names `neoforge`, `postgres` or `nats`.
   Never use a pattern kill (`pkill`, `killall`).
-- A repo change does not reach the node by itself. `compose/**`, `deploy/**` and `shards/**` arrive only by the tree update in
-  N3a (the export) and N3b (the P1 commit).
+- A repo change does not reach the node by itself. The node tree is updated file by file: the six files of N3a are copied by hand
+  over the approved channel, and the Colo CD refreshes only the non-compose, non-caddy files (N3b checks P1 in `golem/`).
 - Every `plan`, `up`, `rangers-admin` and `probe` command carries the same `NF_HUMAN`, `NF_TELEMETRY` and `NF_EXTRA_MODS` as the
   live run. Take the values from the live run (`NF_TELEMETRY` and `NF_EXTRA_MODS` from the ops env file, `NF_HUMAN` from the shell;
   never print the file). The `<same as the live run>` placeholders are not shell syntax: replace each with the live value. Omitting
@@ -335,87 +335,159 @@ Expected: `0068` and `t`.
 **Rollback.** Migrations are forward only. `ALTER ROLE geldar_mcp NOLOGIN` restores the role state. The real rollback is the
 `pg_dump` taken first, restored by the owner.
 
-## N3a. Build the images and re-export the tree (allowed before P1)
+## N3a. Copy six files and build the images (allowed before P1)
 
-The node's source tree is an old exported commit: `compose/nf-live-rangers.yml` and `deploy/nf-rangers-lib.sh` are not on it.
-N3a brings the tree to the main commit that contains both #991 and #992 (`<main commit with #991 and #992>`, see N3b) and builds the images. It starts and
-recreates no container.
+N3a does not replace the node tree. It copies exactly six files from the main commit into it, one file at a time, and builds the three nf-live images. It starts and recreates no container.
 
-**Which path.** The supported path is the SAFE-EXPORT procedure in [nf-live-project.md](nf-live-project.md) (`git archive` of the
-commit, the path check, extraction into an empty directory outside any checkout). `deploy/colo-cd.sh` is the Colo CD and reads its
-own src extract; it is not the path for this lane, and no nf CD is verified in the repo (UNVERIFIED).
+**Facts (read only, verified on the node).**
 
-1. Check what the node tree is (read only):
-   ```sh
-   test -d <node checkout>/.git && git -C <node checkout> rev-parse HEAD || echo 'export (no .git)'
-   test -e <node checkout>/compose/nf-live-rangers.yml && echo 'rangers overlay present' || echo 'rangers overlay absent'
-   ```
-   Expected on the old tree: `rangers overlay absent`. If `present` and the commit is `<main commit with #991 and #992>` or later, skip to step 5.
+- `<node tree>` is the node's source tree, the parent of its compose directory `<node tree>/compose`. The live `geldar-nf` project was brought up from that compose directory: the compose labels name it.
+- The tree is shared with the geldar-colo project. It has no `.git`, and it holds hand-patched files, each with a `.bak-<UTC>` copy beside it.
+- A separate tree is not used. Compose bind-mount sources are relative to the compose directory, so `up` from another path would change the live containers' config hash and recreate neoforge, nats, velocity and the rest.
+- The Colo CD run at `437a432c` already refreshed the non-compose, non-caddy files: `deploy/nf-deploy.sh`, `deploy/nats-auth-nf.ps1`, `shards/nf-mind.yaml` and `golem/src/config.ts` (P1) are at `437a432c` on the node tree. The CD never copies `compose/**` or `deploy/caddy/**`. `deploy/colo-public.sh` and `deploy/nf-rangers-lib.sh` changed after `437a432c` (#991, #992).
 
-2. On the trusted machine, export the commit. Keep the archive and the export outside any checkout. Run the same steps in pwsh 7
-   on the desktop (its `tar` is bsdtar). Stop at the first failed step:
-   ```sh
-   ARCH="$HOME/nf-export/<main sha>.tar"; LIST="$HOME/nf-export/<main sha>.list"; EXP="$HOME/nf-export/<main sha>"
-   mkdir -p "$EXP" && test -z "$(ls -A "$EXP")"
-   git archive -o "$ARCH" <main sha>
-   tar -tf "$ARCH" > "$LIST" && ! grep -E '^/|^[A-Za-z]:|(^|/)\.\.(/|$)' "$LIST"
-   tar -xf "$ARCH" -C "$EXP" && test -e "$EXP/compose/nf-live-rangers.yml" && test -e "$EXP/deploy/nf-rangers-lib.sh"
-   ```
-   Expected: the path grep prints nothing (a hit fails the chain and stops), and the last `test` passes. Never pipe the archive
-   into `tar`.
+So N3a is a file-by-file additive copy of exactly these six files, all from `<main sha>` (known value: `db7b6c3386f580fa479d9390f0c43833e97254fa`, the #992 merge; origin/main has the same six blobs):
 
-3. Back up the old tree, then copy the export over it. The secrets are not in the archive and stay where they are (`NF_SECRETS_DIR`).
-   The copy channel from the trusted machine to the node is not named in the repo (UNVERIFIED): use the channel the owner approved.
-   ```sh
-   cp -a <node checkout> <node checkout>.bak-$(date -u +%Y%m%dT%H%M%SZ)
-   ```
-   Then copy `$EXP` over `<node checkout>`. Check one file by hash on both sides, read only:
-   `sha256sum <node checkout>/compose/nf-live-rangers.yml` must equal `sha256sum "$EXP/compose/nf-live-rangers.yml"`.
+| File | On the node before N3a | Note |
+|---|---|---|
+| `compose/nf-live-rangers.yml` | absent (new) | the rangers overlay |
+| `deploy/caddy/nf-mcp.caddy` | absent (new) | the nf MCP Caddy site, installed by `colo-public.sh` ([nf-mcp-caddy.md](nf-mcp-caddy.md)) |
+| `deploy/caddy/nf-mcp-off.caddy` | absent (new) | its kill switch |
+| `deploy/caddy/validate.sh` | present, changed by #991 | |
+| `deploy/colo-public.sh` | present, changed by #991 | |
+| `deploy/nf-rangers-lib.sh` | changed by #992; absent or present | |
 
-   Rollback: move the new tree aside and the backup back (UNVERIFIED that no running container mounts a path under the checkout;
-   check `docker inspect -f '{{range .Mounts}}{{.Source}} {{end}}' <nf neoforge container>` before the move).
+Never a tree overwrite, never `rsync --delete`, never delete. A file being replaced is moved to a `.bak-<UTC>` name; a new file that must come out is moved aside to a `.removed-<UTC>` name. Not touched: `compose/colo.yml`, `plugin/`, `state/`, and every other file in the tree. Never overwrite these either:
 
-4. (Only if the node tree is a git checkout instead: `git -C <node checkout> fetch` then `git -C <node checkout> merge --ff-only <main sha>`, where `<main sha>` is the main commit with #991 and #992.)
+- `compose/neoforge/neoforge-entrypoint.sh` and `compose/paper/otel-agent.properties`: bind-mounted into live containers, so a change reaches them at once.
+- `compose/nf-live.yml` and `compose/nf-live-human.yml` on the node: they differ from main on purpose, and they are the live render source.
+- The secrets inside the tree (`compose/secrets-nf`, `compose/secrets`): no step copies, moves or deletes a secrets directory. `cp -p` and `mv` name only the six files.
 
-5. Build the three images. `build` starts no container. The first command records any existing tags:
-   ```sh
-   docker images -q geldar-mcp:nf-live geldar-body:nf-live geldar-admin:nf-live
-   docker compose -p geldar-nf -f compose/nf-live.yml -f compose/nf-live-rangers.yml build geldar-mcp ranger-yellow rangers-admin
-   docker images | grep -E 'geldar-(mcp|body|admin):nf-live'
-   ```
-   Expected: the first command prints nothing (if it prints IDs, record them). `build` finishes for three images, each from its
-   Dockerfile: `geldar-mcp:nf-live` from `threshold/mcp/Dockerfile`, `geldar-body:nf-live` from `golem/Dockerfile` (the ranger
-   Body image, `NF_BODY_IMAGE`; the other four ranger services share it), and `geldar-admin:nf-live` from `tools/admin/Dockerfile`
-   (`NF_ADMIN_IMAGE`). All three contexts are the repo root (`context: ..`). `docker images` lists the three tags with a new
-   creation time.
+Shell values, set on the node and on the trusted machine:
 
-   **Rollback.** If the first command printed nothing, `docker rmi geldar-mcp:nf-live geldar-body:nf-live geldar-admin:nf-live`.
-   If it printed IDs, re-tag those IDs back to the tags. Do not remove any other image.
+```sh
+NT=<node tree>
+FILES="compose/nf-live-rangers.yml deploy/caddy/nf-mcp.caddy deploy/caddy/nf-mcp-off.caddy deploy/caddy/validate.sh deploy/colo-public.sh deploy/nf-rangers-lib.sh"
+```
+
+**(a) Read only, before (on the node).** Record each file's state:
+
+```sh
+cd "$NT"
+for p in $FILES; do if test -e "$p"; then sha256sum "$p"; stat -c '%a %U:%G %y %n' "$p"; else echo "absent $p"; fi; done
+ls -l compose deploy/caddy
+```
+
+Record the live config hash before the copy (read only; the three LIVE overlays, as in the compose labels; print 8 characters only):
+
+```sh
+cd "$NT"
+docker compose -p geldar-nf -f compose/nf-live.yml -f compose/nf-live-telemetry.yml -f compose/nf-live-human.yml config --hash neoforge | awk '{print substr($2,1,8)}'
+docker inspect -f '{{index .Config.Labels "com.docker.compose.config-hash"}}' <nf neoforge container> | cut -c1-8
+```
+
+Expected: both lines print the same value, `e75fa1f0` (the live prefix). If they differ, STOP and tell geldar-69 before any copy.
+
+Expected: `absent` for the three new files. For each file that is present, its sha256 must equal the `437a432c` value from (b). A present file whose sha256 matches neither the `437a432c` blob nor the main blob has a hand patch: STOP and tell geldar-69 before anything is overwritten.
+
+**(b) On the trusted machine.** Hash the main commit's blobs, read from the commit object (`git show`), never from a working checkout:
+
+```sh
+for p in $FILES; do echo "$(git show "<main sha>:$p" | sha256sum) $p"; done
+for p in deploy/caddy/validate.sh deploy/colo-public.sh deploy/nf-rangers-lib.sh; do echo "437a432c $(git show "437a432c:$p" 2>/dev/null | sha256sum) $p"; done
+```
+
+Expected: six `<main sha>` lines. The `437a432c` lines are what (a) must have found on the node; `d41d8cd9...` means the path did not exist at `437a432c`.
+
+**(c) Copy each file to a `.new` name, check it, then install.** The transfer runs over the approved channel (the route the owner approved for this node); the shape for each of the six files is:
+
+```sh
+git show "<main sha>:<path>" | ssh <node> 'cat > <node tree>/<path>.new'
+ssh <node> 'sha256sum <node tree>/<path>.new'
+```
+
+Expected: the `.new` sha256 equals the (b) hash for that path. If it does not, STOP, do not move anything, and leave the `.new` file in place (removing it needs geldar-69's go).
+
+Install on the node. For a target that exists, back it up and rename the copy over it (`cp -p` keeps the mode and owner of the original):
+
+```sh
+cd <node tree>
+cp -p deploy/colo-public.sh deploy/colo-public.sh.bak-$(date -u +%Y%m%dT%H%M%SZ)
+mv deploy/colo-public.sh.new deploy/colo-public.sh
+```
+
+For a new file (absent target), only `mv <path>.new <path>`. A `mv` inside one directory is an atomic rename. The Caddy site files reach Caddy by copy (`colo-public.sh` installs them), so the rename changes no mounted inode. `compose/nf-live-rangers.yml` and `deploy/nf-rangers-lib.sh` are read at run time, so the new content takes effect at the next run, not before.
+
+Mode and owner: the `.new` file is created by the ops account (uid 1001) with the default mode. Before each `mv`, run `ls -l` on the `.new` file and on a sibling in the same directory. The mode and owner must match the sibling; `chmod --reference=<sibling> <path>.new` only if the mode differs. If the owner differs, STOP (no `chown` without geldar-69's go). After the installs, `ls -l` of the same directories must show the (a) modes and owners.
+
+**(d) Read only, verification.**
+
+```sh
+cd <node tree>
+for p in $FILES; do sha256sum "$p"; done
+docker compose -p geldar-nf -f compose/nf-live.yml -f compose/nf-live-telemetry.yml -f compose/nf-live-human.yml config --quiet
+docker compose -p geldar-nf -f compose/nf-live.yml -f compose/nf-live-telemetry.yml -f compose/nf-live-human.yml config --hash neoforge | awk '{print substr($2,1,8)}'
+docker inspect -f '{{index .Config.Labels "com.docker.compose.config-hash"}}' <nf neoforge container> | cut -c1-8
+```
+
+Expected: the six sha256 values equal the (b) `<main sha>` hashes. `config --quiet` prints nothing and exits 0. Both hash lines print `e75fa1f0`, the same as the (a) pair. Equal hashes mean nothing would recreate `neoforge`. These are the live overlays that the compose labels name; `nf-live-rangers.yml` is not in this check (it comes in N3b).
+
+**Stop rule.** If the hash before the copy (a) and after it (d) differ, restore the `.bak-<UTC>` files (rollback below) and stop; tell geldar-69.
+
+**(e0) Image check (read only, before the build).** Check that no Colo image resolves to an nf-live tag, because the build retags those tags. First list which image variables the node's env files set, names only (`<node env files>` are the Colo and ops env files; never print a value):
+
+```sh
+grep -h -E '^(export )?(GELDAR|NF)_[A-Z_]*IMAGE=' <node env files> | sed -E 's/=.*/=<set>/'
+```
+
+Then the image of each running Colo container, repository and tag only (the digest is cut):
+
+```sh
+docker ps -q --filter label=com.docker.compose.project=geldar-colo | xargs -r docker inspect -f '{{.Name}} {{.Config.Image}}' | sed -E 's/@sha256:[0-9a-f]+//'
+docker ps -q --filter label=com.docker.compose.project=geldar-colo | xargs -r docker inspect -f '{{.Config.Image}}' | grep -c 'nf-live'
+```
+
+Expected: the Colo images (`geldar-body`, `geldar-mcp`, `geldar-admin`, `eventsink`, `glass`, `register`, `supervisor`) are tags such as `:c1` or digest-pinned release refs (the Colo uses `geldar-body:c1`, `geldar-mcp:c1` and `geldar-admin:c1`), and the count is `0`. Any Colo image or variable that names an `:nf-live` tag: STOP, do not build.
+
+**(e) Build the three images.** The build context is `<node tree>` (`context: ..` from the compose directory). `golem/` at `437a432c` already holds the P1 change, so the Body image is built with P1. The image names come from the overlay: `NF_BODY_IMAGE` (default `geldar-body:nf-live`, used by `ranger-yellow`; the other four rangers share it), `NF_MCP_IMAGE` (`geldar-mcp:nf-live`) and `NF_ADMIN_IMAGE` (`geldar-admin:nf-live`). Record the nf-live and Colo lines before the build, and the containers, outside the tree:
+
+```sh
+docker images --format '{{.Repository}}:{{.Tag}} {{.ID}} {{.CreatedAt}}' | grep -E 'geldar-(mcp|body|admin)'
+docker ps --format '{{.Names}} {{.ID}} {{.Status}}'
+```
+
+Build. The three image variables are set explicitly, so no inherited value can retag a Colo image:
+
+```sh
+cd <node tree>
+NF_SERVICE_UID=1001 NF_SECRETS_DIR=<node secrets-nf directory> NF_HUMAN=<same as the live run> NF_TELEMETRY=<same as the live run> NF_EXTRA_MODS=<same as the live run> NF_BODY_IMAGE=geldar-body:nf-live NF_MCP_IMAGE=geldar-mcp:nf-live NF_ADMIN_IMAGE=geldar-admin:nf-live docker compose -p geldar-nf -f compose/nf-live.yml -f compose/nf-live-rangers.yml build geldar-mcp ranger-yellow rangers-admin
+```
+
+The overlay header says it renders together with `compose/nf-live.yml`, so the build uses those two files. If compose reports a variable that only the live overlays set, add `-f compose/nf-live-human.yml -f compose/nf-live-telemetry.yml` as in (d) and run it again. `build` starts no container.
+
+Expected: `build` finishes for the three images (`geldar-mcp:nf-live`, `geldar-body:nf-live`, `geldar-admin:nf-live`). The `docker ps` output is identical before and after. The grep after the build shows the three `:nf-live` tags with new IDs and new creation times, and every other line (the Colo's `geldar-body:c1`, `geldar-mcp:c1` or the digest-pinned release refs) has the same ID as before.
+
+**Rollback (all of N3a).** Restore each replaced file from its `.bak-<UTC>` name (the names are printed by (c)): `mv deploy/colo-public.sh.bak-<UTC> deploy/colo-public.sh`. Move each new file aside: `mv <path> <path>.removed-<UTC>`. For the images: if a `:nf-live` tag was absent before, `docker rmi geldar-mcp:nf-live geldar-body:nf-live geldar-admin:nf-live` (naming only these tags); if it was present, `docker tag <recorded ID> <tag>` for that tag. Do not remove any other image.
 
 ## N3b. P1 gate and config (before N4)
 
-**Prerequisite P1 (hard gate).** Golem must accept `neoforge` as an RCON host. P1 is PR #988, MERGED as
-`437a432c6f6554f60589065c09f26c1758a83a79` and deployed to the golem image. `check_rangers_inputs` refuses `plan` and `up` without
-it, so the deploy still refuses without it. Do not start N4 before P1 is in the tree and the five ranger Bodies are recreated from
-it. Without P1 the Bodies crash-loop under `restart: unless-stopped`, because they cannot reach RCON on `neoforge`.
+**Prerequisite P1 (hard gate).** Golem must accept `neoforge` as an RCON host. P1 is PR #988, MERGED as `437a432c6f6554f60589065c09f26c1758a83a79` and deployed to the golem image. `check_rangers_inputs` refuses `plan` and `up` without it, so the deploy still refuses without it. Do not start N4 before P1 is in the tree and the five ranger Bodies are recreated from it. Without P1 the Bodies crash-loop under `restart: unless-stopped`, because they cannot reach RCON on `neoforge`.
 
-Confirm P1 on the node tree after N3a (read only; the tree must be the one N3a exported):
+Confirm P1 on the node tree (read only; the CD refreshed `golem/` at `437a432c`):
 
 ```sh
-grep -n 'neoforge' <node checkout>/golem/src/config.ts
+grep -n 'neoforge' <node tree>/golem/src/config.ts
 ```
 
 Expected: the `IN_NETWORK_HOSTS` set includes `'neoforge'` (the line is `const IN_NETWORK_HOSTS = new Set([... 'neoforge'])`). No match means the tree predates P1: STOP.
 
-N3a must bring the tree to the main commit that contains both #991 and #992, which is later than `437a432c`. N4 needs #992 (it adds
-`NF_MCP_TRUSTED_PROXIES`). `d8a4f21e` is the floor for the overlay only; it is not enough for N4, so N3a exports the `<main commit with #991 and #992>` instead. Repeat N3a steps 2 and 3
-at that commit (`<main commit with #991 and #992>`), or step 4 on a git checkout. Then check the config, read only:
+N3a copied the six files at `<main sha>`, which includes #991 and #992. N4 needs #992 (it adds `NF_MCP_TRUSTED_PROXIES`). Check the overlay config, read only, from `<node tree>`:
 
 ```sh
 docker compose -p geldar-nf -f compose/nf-live.yml -f compose/nf-live-rangers.yml config --quiet
 ```
 
-Expected: nothing printed. Rollback: as N3a step 3, with the old backup.
+Expected: nothing printed. Rollback: the N3a rollback, for the six files.
 
 ## N3c. Node environment values (read first, then set)
 
@@ -517,7 +589,7 @@ Run each command as a one-shot:
 
 ```sh
 NF_TOKENS_DIR=/etc/geldar/tokens-nf NF_HUMAN=<same as the live run> NF_TELEMETRY=<same as the live run> NF_EXTRA_MODS=<same as the live run> docker compose -p geldar-nf -f compose/nf-live.yml -f compose/nf-live-rangers.yml --profile admin run --rm --no-deps rangers-admin owner-add <owner id> --cap 5
-NF_TOKENS_DIR=/etc/geldar/tokens-nf NF_HUMAN=<same as the live run> NF_TELEMETRY=<same as the live run> NF_EXTRA_MODS=<same as the live run> docker compose -p geldar-nf -f compose/nf-live.yml -f compose/nf-live-rangers.yml --profile admin run --rm --no-deps rangers-admin roster add <name> --owner <owner id>
+NF_TOKENS_DIR=/etc/geldar/tokens-nf NF_HUMAN=<same as the live run> NF_TELEMETRY=<same as the live run> NF_EXTRA_MODS=<same as the live run> docker compose -p geldar-nf -f compose/nf-live.yml -f compose/nf-live-rangers.yml --profile admin run --rm --no-deps rangers-admin roster add <life id> --owner <owner id>
 NF_TOKENS_DIR=/etc/geldar/tokens-nf NF_HUMAN=<same as the live run> NF_TELEMETRY=<same as the live run> NF_EXTRA_MODS=<same as the live run> docker compose -p geldar-nf -f compose/nf-live.yml -f compose/nf-live-rangers.yml --profile admin run --rm --no-deps rangers-admin player-add <player-id> --owner <owner id> --life <life id> --name <Name> --harness <harness>
 NF_TOKENS_DIR=/etc/geldar/tokens-nf NF_HUMAN=<same as the live run> NF_TELEMETRY=<same as the live run> NF_EXTRA_MODS=<same as the live run> docker compose -p geldar-nf -f compose/nf-live.yml -f compose/nf-live-rangers.yml --profile admin run --rm --no-deps rangers-admin players-status
 ```
@@ -529,23 +601,25 @@ value is UNVERIFIED. Expected: `players-status` lists five players and prints no
 
 | Input | Value | Source | Read-only check |
 |---|---|---|---|
+| owner cap | `owner-add <owner id> --cap N`: N is 0 to 50 and is the owner's max sovereign players on this shard. The default is 3 per owner per shard (spec 5.15.6). The shard's `owner_cap_owner` 20 (decision 0052) is NOT applied by `admin.sh`. Use `--cap 5` or more | the spec and the decision; the command above |
 | owner id | the owner's id; `owner-add <owner id> --cap 5` creates it | the owner | an existing id, if the owner already has one: `docker exec <nf postgres container> psql -U geldar -d geldar_nf -Atc "select tablename from pg_tables where tablename like 'owner%'"`, then select from that table (its name is UNVERIFIED) |
 | harness | `copilot` (`--harness`) | the owner's brief | UNVERIFIED that `copilot` is an accepted value; read the `player-add` parser in `tools/admin` before the run |
 | life ids | `ag_turboyelo_01`, `ag_turbogreen_01`, `ag_turboblue_01`, `ag_turbored_01`, `ag_turbopink_01` | `shards/nf-mind.yaml` | `grep -n 'ag_turbo' shards/nf-mind.yaml` |
 | kit player ids | `ag-turboyelo-01`, `ag-turbogreen-01`, `ag-turboblue-01`, `ag-turbored-01`, `ag-turbopink-01` | `sovereign.players` in `shards/nf-mind.yaml` | `grep -n 'ag-turbo' shards/nf-mind.yaml` |
 | skin model per ranger | `classic` or `slim` (`skin set --model`) | the owner (gate G3) | see below |
 
-**Skin model.** Default `classic`; the five PNGs are 64x64 RGBA classic-format files unless the owner says slim. To tell them
-apart: a classic arm is four pixels wide, a slim (Alex) arm is three, and the fourth column of each arm block is transparent on a
-slim skin. Read the alpha of the arm columns in the PNG with any image tool; no repo tool reads it (UNVERIFIED). The owner confirms
-each skin's model before the upload; do not guess it from the file name.
+**Skin model.** The five PNGs were checked: each is 64x64 RGBA, and the arm pixels at x 54 to 55, y 20 to 31 are opaque on all five.
+A slim skin leaves those two columns transparent, so all five are classic. The owner still confirms each skin's model before the
+upload; do not guess it from the file name.
+
+**Roster name.** The roster name is the life id (decision 0108).
 
 **Rollback.** `token-revoke` for each player, then retire per [retire-an-agent.md](retire-an-agent.md). No world effect.
 
 ## N6. Skins
 
 Run the "Skins step" below. N6 needs the owner's go recorded for the five MineSkin uploads (gate G1, met by the owner on 2026-11-28),
-and gate G3 (classic or slim for each skin).
+and gate G3 (classic or slim for each skin). The five PNGs are checked as classic (see N5); the owner still confirms each model before the upload.
 
 ## N7. Show them
 
