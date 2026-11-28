@@ -66,11 +66,21 @@ Passed for ops, as recorded by the operator:
 - The ports `config item2` rendered: NATS 14222, NATS monitor 18222, RCON 35575 on 127.0.0.1, Postgres 15432, Minecraft 35565.
 - Step 4 `up item2` exited 3 at the gate. The fallback in step 4 fixes that case; the run has not been repeated after the fix.
 
+**Run 2 (desktop scratch stack, worktree `sheet/item2-fix`):**
+
+- The gate passed: `gate: disk figure from the repo checkout ... free RAM 27.0 GB, free disk 20.7 GB`.
+- Steps 1 to 6 passed: plugin build; `nats-auth --scratch` wrote `nats-body.txt`; the shard file; the config; `up`; the migrations dry-run printed `nothing to apply`.
+- The harness failed at the arena slot: `RangeError: arena slot 12 is past the world border`. Fixed on this branch: `ITEM2_SLOT` is 8 (`golem/test/live/item2-harness.ts`), and a unit test checks it.
+- Six unhandled `PermissionViolationError`s from NATS: the body user subscribing to `geldar.scratch-item2.body.ag_item2_01.{survey,plan_check,image}`. Open. The coordinator confirmed the cause as a shard-prefix mismatch: the generated grants are `geldar.phase0.` (see "Blocked" in step 2).
+- Not reached: the gift and fight rows, `checkRow`, `checkXp`.
+
 ## Commands, in order
 
 Run from the worktree root. Use the account that owns the desktop stack; do not run as an account that owns a live stack. The scratch script is POSIX `sh`: the runbook is written for a Linux node. Running it from Windows needs Git Bash or WSL. **Unverified** on this desktop.
 
 ### 0. Preconditions
+
+In a fresh worktree run `./geldar.ps1 setup` first, before any step below.
 
 ```powershell
 docker ps --format '{{.Names}}'                       # no adam, no colo, no live, no scratch-a
@@ -110,11 +120,17 @@ Copy-Item (Join-Path $secrets 'nats-auth.conf'),(Join-Path $secrets 'nats-paper.
 
 The generator (`geldar.ps1`, `shard nats-auth`) writes each NATS user to `compose/secrets/nats-<user>.txt` and the server config to `compose/secrets/nats-auth.conf`, so the copy source is `compose/secrets/`. Step 4 reads the five `NATS_FILES` from `$authDir`; step 6 reads `nats-body.txt` from it. Step 2 passed on the desktop as ops ran it (see "Observed"); the copy source above is the corrected one.
 
+**Blocked (run 2): do not run step 2 as written for this stack.** The harness runs as shard `scratch-item2` and the body user subscribes to `geldar.scratch-item2.*`. `shard nats-auth phase0 --scratch` writes grants with `geldar.phase0.` prefixes, so the body user is refused on every `geldar.scratch-item2.*` subject: six unhandled PermissionViolationErrors on run 2. A body user granted for one shard prefix is refused on any other.
+
+- `./geldar.ps1 shard nats-auth scratch-item2 --scratch` is refused. `Get-ComposeFile` requires `compose/scratch-item2.yml`, which does not exist; a dry run in the worktree printed `compose/scratch-item2.yml does not exist yet.` and wrote nothing. The `seed` user is generated only for `phase0`, and `scratch.sh` needs `nats-seed.txt`, so a scratch-item2 table would also lack it.
+- Running the harness under shard `phase0` is refused: `checkScratch` (`golem/src/bench/sheet/guard.ts`) requires the shard name to match `^scratch-[a-z0-9][a-z0-9-]{0,23}$`.
+- Fix needed before the next run (owner decision, not made here): the generator must accept a scratch shard name with its own compose file and seed user, or the guard and the stack must agree on another name. Once a generated conf exists, verify with counts only (never print it): `grep -c 'geldar.scratch-item2' <conf>` must be at least 2 and `grep -c 'geldar.phase0' <conf>` must be 0.
+
 **Unverified:** whether the generator writes `nats-body.txt` for `phase0` (the probe list says it does). If it is missing from `compose/secrets/`, the `Copy-Item` fails: stop and report; do not write the file by hand. Check with `Get-ChildItem $authDir` before step 4. Keep `$authDir` and the export for teardown.
 
 ### 3. Create the shard file (untracked, deleted at teardown)
 
-`loadAdamConfig` reads `shards/<GELDAR_SHARD>.yaml` with no fallback (`golem/src/adam/adam-config.ts` line 132). The file must declare `shard: scratch-item2` and an observer life `ag_item2_01` under `mind.agent.username`. Copy `shards/phase0.yaml` to `shards/scratch-item2.yaml` and edit those two keys only.
+`loadAdamConfig` reads `shards/<GELDAR_SHARD>.yaml` with no fallback (`golem/src/adam/adam-config.ts` line 132). The file must declare `shard: scratch-item2` and an observer life `ag_item2_01` under `mind.agent.username`. Copy `shards/phase0.yaml` to `shards/scratch-item2.yaml` and edit those two keys only. The file has exactly one username key, `mind.agent.username` (near line 37 of the copied phase0 file), not a plural list. Expected diff against `shards/phase0.yaml`: exactly two changed lines, `shard:` and `mind.agent.username:`.
 
 **Unverified:** whether a copy of `phase0.yaml` loads with those two edits alone. Check the other keys it reads before the run.
 
