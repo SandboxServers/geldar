@@ -22,10 +22,9 @@ geldar-69. Never run two steps at once, and never skip ahead.
 
 Run the steps in this order, each one only after its owner "go" and the previous step's expected output:
 
-1. N0, N1, N1b, N1a, N2
-2. N3a, N3b, N3c (node environment values), N4, N5, N6, N7
-3. The Caddy runbook [nf-mcp-caddy.md](nf-mcp-caddy.md): one board-proxy restart, with DNS in place and the owner's approval
-4. Held packet 4: hand the ids and tokens to scriptorium, once kit 0.3.0 and the Mind-host CPU measurement are in. The MCP URL
+1. N0, N1, N1b, N1a, N3a, N2, N3b, N3c (node environment values), N4, N5, N6, N7
+2. The Caddy runbook [nf-mcp-caddy.md](nf-mcp-caddy.md): one board-proxy restart, with DNS in place and the owner's approval
+3. Held packet 4: hand the ids and tokens to scriptorium, once kit 0.3.0 and the Mind-host CPU measurement are in. The MCP URL
    form is `https://mcp.neoforge.<domain>/p/<life-dash-id>`
 
 ## Rules for every step
@@ -303,7 +302,7 @@ Expected: `700 1001 /etc/geldar/tokens-nf` (the uid is `NF_SERVICE_UID`). `N2` t
 
 ## N2. Database (additive)
 
-Needs the admin image `geldar-admin:nf-live` from N3a, so run N3a first if it is not built. Take a `pg_dump` of `geldar_nf` through an owner-approved path first:
+Needs the admin image `geldar-admin:nf-live` from N3a, which runs before N2 in the order above. If the image is not built, stop and run N3a first. Take a `pg_dump` of `geldar_nf` through an owner-approved path first:
 that dump is the real rollback.
 
 ```sh
@@ -339,7 +338,7 @@ Expected: `0068` and `t`.
 ## N3a. Build the images and re-export the tree (allowed before P1)
 
 The node's source tree is an old exported commit: `compose/nf-live-rangers.yml` and `deploy/nf-rangers-lib.sh` are not on it.
-N3a brings the tree to merge commit `d8a4f21e1caad9c696663891c4ffb250303f07bd` or later and builds the images. It starts and
+N3a brings the tree to the main commit that contains both #991 and #992 (`<main commit with #991 and #992>`, see N3b) and builds the images. It starts and
 recreates no container.
 
 **Which path.** The supported path is the SAFE-EXPORT procedure in [nf-live-project.md](nf-live-project.md) (`git archive` of the
@@ -351,14 +350,14 @@ own src extract; it is not the path for this lane, and no nf CD is verified in t
    test -d <node checkout>/.git && git -C <node checkout> rev-parse HEAD || echo 'export (no .git)'
    test -e <node checkout>/compose/nf-live-rangers.yml && echo 'rangers overlay present' || echo 'rangers overlay absent'
    ```
-   Expected on the old tree: `rangers overlay absent`. If `present` and the commit is `d8a4f21e` or later, skip to step 5.
+   Expected on the old tree: `rangers overlay absent`. If `present` and the commit is `<main commit with #991 and #992>` or later, skip to step 5.
 
 2. On the trusted machine, export the commit. Keep the archive and the export outside any checkout. Run the same steps in pwsh 7
    on the desktop (its `tar` is bsdtar). Stop at the first failed step:
    ```sh
-   ARCH="$HOME/nf-export/d8a4f21e.tar"; LIST="$HOME/nf-export/d8a4f21e.list"; EXP="$HOME/nf-export/d8a4f21e"
+   ARCH="$HOME/nf-export/<main sha>.tar"; LIST="$HOME/nf-export/<main sha>.list"; EXP="$HOME/nf-export/<main sha>"
    mkdir -p "$EXP" && test -z "$(ls -A "$EXP")"
-   git archive -o "$ARCH" d8a4f21e1caad9c696663891c4ffb250303f07bd
+   git archive -o "$ARCH" <main sha>
    tar -tf "$ARCH" > "$LIST" && ! grep -E '^/|^[A-Za-z]:|(^|/)\.\.(/|$)' "$LIST"
    tar -xf "$ARCH" -C "$EXP" && test -e "$EXP/compose/nf-live-rangers.yml" && test -e "$EXP/deploy/nf-rangers-lib.sh"
    ```
@@ -376,7 +375,7 @@ own src extract; it is not the path for this lane, and no nf CD is verified in t
    Rollback: move the new tree aside and the backup back (UNVERIFIED that no running container mounts a path under the checkout;
    check `docker inspect -f '{{range .Mounts}}{{.Source}} {{end}}' <nf neoforge container>` before the move).
 
-4. (Only if the node tree is a git checkout instead: `git -C <node checkout> fetch` then `git -C <node checkout> merge --ff-only d8a4f21e1caad9c696663891c4ffb250303f07bd`.)
+4. (Only if the node tree is a git checkout instead: `git -C <node checkout> fetch` then `git -C <node checkout> merge --ff-only <main sha>`, where `<main sha>` is the main commit with #991 and #992.)
 
 5. Build the three images. `build` starts no container. The first command records any existing tags:
    ```sh
@@ -409,7 +408,7 @@ grep -n 'neoforge' <node checkout>/golem/src/config.ts
 Expected: the `IN_NETWORK_HOSTS` set includes `'neoforge'` (the line is `const IN_NETWORK_HOSTS = new Set([... 'neoforge'])`). No match means the tree predates P1: STOP.
 
 N3a must bring the tree to the main commit that contains both #991 and #992, which is later than `437a432c`. N4 needs #992 (it adds
-`NF_MCP_TRUSTED_PROXIES`). `d8a4f21e` in N3a is the floor for the overlay only; it is not enough for N4. Repeat N3a steps 2 and 3
+`NF_MCP_TRUSTED_PROXIES`). `d8a4f21e` is the floor for the overlay only; it is not enough for N4, so N3a exports the `<main commit with #991 and #992>` instead. Repeat N3a steps 2 and 3
 at that commit (`<main commit with #991 and #992>`), or step 4 on a git checkout. Then check the config, read only:
 
 ```sh
