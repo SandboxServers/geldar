@@ -16,17 +16,17 @@ import java.util.Set;
  * {@link #parse} accepts only a query that matches the schema exactly and returns empty for anything else, so a
  * malformed request is ignored without a reply.
  */
-final class BlockOwnerQueries {
+public final class BlockOwnerQueries {
     private static final Set<String> KEYS = Set.of("world", "chunk_x", "chunk_z");
     private static final int CHUNK_LIMIT = 1_875_000;
     private static final int WORLD_MAX = 64;
 
     /** A query for one chunk. */
-    record Query(String world, int chunkX, int chunkZ) {}
+    public record Query(String world, int chunkX, int chunkZ) {}
 
     private BlockOwnerQueries() {}
 
-    static Optional<Query> parse(String json) {
+    public static Optional<Query> parse(String json) {
         if (json == null) {
             return Optional.empty();
         }
@@ -54,7 +54,7 @@ final class BlockOwnerQueries {
         }
     }
 
-    static String replyJson(Answer answer) {
+    public static String replyJson(Answer answer) {
         JsonObject o = new JsonObject();
         o.addProperty("world", answer.world());
         o.addProperty("chunk_x", answer.chunkX());
@@ -76,7 +76,7 @@ final class BlockOwnerQueries {
         return o.toString();
     }
 
-    static String changedJson(OwnerCache.Pos p, String owner) {
+    public static String changedJson(OwnerCache.Pos p, String owner) {
         JsonObject o = new JsonObject();
         o.addProperty("world", p.world());
         o.addProperty("x", p.x());

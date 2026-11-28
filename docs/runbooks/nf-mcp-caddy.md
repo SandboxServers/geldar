@@ -17,6 +17,10 @@ shard's MCP, its kill switch, and the one restart that applies them. Nothing els
   live, as before. nf-mcp is opt-in: use `install nf-mcp` (named), which needs `GELDAR_NF_MCP_UPSTREAM`.
 - **DNS first.** The owner creates the `mcp.neoforge` record (a CNAME to `<edge-target>`, the same target as the `mcp` record: look
   it up at packet time). Caddy cannot issue the certificate until the record resolves. Do Step 0 before the apply.
+- **The Turbo players and this host.** The Turbo MCP host is `mcp.neoforge.<domain>`, this site. The kit launcher accepts an
+  `mcp_url` only when its scheme and host equal `mcp_base` in its world config, so the Turbo players need the kit's second-base
+  change (kit 0.3.0, built by scriptorium) before they can use this host. The existing production `mcp` site is not touched.
+  State of the live site (observed 2026-11-28): installed, and it answers `401` without a token on `/p/<id>`.
 
 Placeholders: `<domain>` (the project domain), `<edge-target>`, `<node-loopback-port>` (the NeoForge MCP's loopback port), `<player-id>`,
 `<stage-dir>`, `<backup-dir>`, `<time>`. Real values live on the node only, never in this repo or in a pasted log.
