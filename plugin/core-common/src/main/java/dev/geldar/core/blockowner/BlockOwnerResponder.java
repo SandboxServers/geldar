@@ -8,9 +8,9 @@ import java.util.function.BooleanSupplier;
  * query service, which answers off the server thread. A request with no reply inbox, a malformed body, or a feed that
  * is switched off gets no reply, so the Body reads it as unknown.
  */
-final class BlockOwnerResponder {
+public final class BlockOwnerResponder {
     /** Publishes a reply to the inbox the request came from. */
-    interface Reply {
+    public interface Reply {
         void reply(String replyTo, String json);
     }
 
@@ -18,13 +18,13 @@ final class BlockOwnerResponder {
     private final Reply reply;
     private final BooleanSupplier enabled;
 
-    BlockOwnerResponder(OwnerQueryService service, Reply reply, BooleanSupplier enabled) {
+    public BlockOwnerResponder(OwnerQueryService service, Reply reply, BooleanSupplier enabled) {
         this.service = service;
         this.reply = reply;
         this.enabled = enabled;
     }
 
-    void receive(String replyTo, String body) {
+    public void receive(String replyTo, String body) {
         if (replyTo == null || replyTo.isEmpty() || !enabled.getAsBoolean()) {
             return;
         }
