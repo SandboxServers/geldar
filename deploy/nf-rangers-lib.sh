@@ -99,10 +99,13 @@ check_rangers_orphan() {
   fi
 }
 
-# up, rangers lane on: the MCP and the five Bodies, with --no-deps so nothing else is started or restarted. The base services
-# must already be healthy (cmd_up runs them first).
+# up, rangers lane on: two steps, both with --no-deps so nothing else is started or restarted. The base services must already be
+# healthy (cmd_up runs them first). First geldar-mcp alone, which creates the NATS KV bucket geldar-presence; the Bodies only open
+# and watch that bucket (no retry), so they start only after it is healthy. Then the five Bodies. If the first step fails, stop.
 rangers_up() {
-  act dc up -d --wait --no-deps geldar-mcp $RANGER_SERVICES
+  act dc up -d --wait --no-deps geldar-mcp ||
+    die "geldar-mcp did not become healthy; the five ranger Bodies were not started (run up again)"
+  act dc up -d --wait --no-deps $RANGER_SERVICES
 }
 
 # refresh-secrets, rangers lane on: a bind-mounted secret follows its inode, so geldar-mcp and the five Bodies are force-recreated
