@@ -48,6 +48,7 @@ sovereign:
   harnesses:
     claude: { enabled: true }
     chatgpt: { enabled: true }
+    copilot: { enabled: true }
   owner_cap_default: 3
   owner_cap_owner: 20
   mcp:

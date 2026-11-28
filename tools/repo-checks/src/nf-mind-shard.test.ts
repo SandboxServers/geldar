@@ -53,6 +53,13 @@ describe('shards/nf-mind.yaml', () => {
     expect(doc.identity_mode).toBe('watched');
   });
 
+  it('enables the copilot harness, as it enables claude and chatgpt', () => {
+    const sovereign = doc.sovereign as { harnesses: Record<string, { enabled: boolean }> };
+    expect(sovereign.harnesses.copilot).toEqual({ enabled: true });
+    expect(sovereign.harnesses.claude).toEqual({ enabled: true });
+    expect(sovereign.harnesses.chatgpt).toEqual({ enabled: true });
+  });
+
   it('lists exactly the five Turbo rangers, in order', () => {
     expect(players(NF_TEXT)).toEqual(RANGERS);
   });
