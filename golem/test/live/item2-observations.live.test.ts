@@ -33,6 +33,7 @@ import {
   checkRow,
   checkXp,
   configRefusal,
+  ITEM2_SLOT,
   item2Refusal,
   item2StackConfig,
   item2Target,
@@ -44,7 +45,7 @@ import {
 } from './item2-harness.ts';
 
 const SETTLE_MS = 8_000;
-const SLOT = 12;
+const SLOT = ITEM2_SLOT;
 const enabled = process.env.GELDAR_IT === '1' && process.env.GELDAR_ITEM2 === '1';
 const target = item2Target(process.env);
 

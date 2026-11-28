@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { arenaFor } from '../../src/arena.ts';
 import {
   checkMine,
   checkRow,
   checkXp,
   configRefusal,
+  ITEM2_SLOT,
   type Item2Target,
   item2Refusal,
   item2StackConfig,
@@ -23,6 +25,12 @@ const GOOD: Item2Target = {
   observerLife: 'ag_obsitem_01',
 };
 const ENV: NodeJS.ProcessEnv = { GELDAR_IT: '1', GELDAR_ITEM2: '1' };
+
+describe('item-2 live arena slot', () => {
+  it('is a slot inside the world border, so the live file can build its arena', () => {
+    expect(() => arenaFor(ITEM2_SLOT)).not.toThrow();
+  });
+});
 const refuse = (patch: Partial<Item2Target>, env = ENV) => item2Refusal({ ...GOOD, ...patch }, env);
 
 describe('item2Refusal', () => {
