@@ -8,7 +8,10 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
-const GENERATOR = readFileSync(`${ROOT}geldar.ps1`, 'utf8');
+// The generator's text: geldar.ps1, and the users file it dot-sources (Get-NatsUsers and its PubDeny lists are there).
+const GENERATOR = ['geldar.ps1', 'deploy/nats-auth-users.ps1']
+  .map((file) => readFileSync(`${ROOT}${file}`, 'utf8'))
+  .join('\n');
 const RUNBOOK = readFileSync(`${ROOT}docs/runbooks/body-helper-node-steps.md`, 'utf8');
 const VERBS = ['start', 'stop', 'status', 'logtail'];
 

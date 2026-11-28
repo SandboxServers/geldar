@@ -74,7 +74,7 @@ function Get-NfNatsUsers {
     # sovereign calls and the presence record, and talks to the Bodies over NATS; it is denied the hearing subject by name.
     mcp = @{ Pub = @("geldar.$s.sovereign_call", "geldar.$s.body.>", '$KV.geldar-presence.>', '$JS.API.>', '$JS.ACK.>', '_INBOX.>'); PubDeny = @("geldar.$s.body.*.hearing") + $broadDeny; Sub = @('_INBOX.>'); SubDeny = @($humanInbox + '>') }
     # The ranger Bodies (players-host, the five Turbo lives): the colo body set with s=nf, the same denies and subscribes.
-    # The body's denies are copied from geldar.ps1 (Get-NatsUsers, body); a ranger may not forge a kino, control or life subject.
+    # The body's denies are copied from deploy/nats-auth-users.ps1 (Get-NatsUsers, body); a ranger may not forge a kino, control or life subject.
     ranger = @{ Pub = @("geldar.$s.>", '$JS.API.>', '$JS.ACK.>', '_INBOX.>') + @(foreach ($b in 'geldar-life-registry', 'geldar-checkpoints', 'geldar-body-generation', 'geldar-skins', 'geldar-plans', 'geldar-seen') { "`$KV.$b.>" });
       PubDeny = @("geldar.$s.kino.>", "geldar.$s.blockowner.changed", "geldar.$s.ctl.body.>", "geldar.$s.helper.body.>", "geldar.$s.state.*.level", "geldar.$s.body.*.hearing", "geldar.$s.provenance.>", "geldar.$s.life.>") + $broadDeny;
       Sub = @("geldar.$s.body.>", "geldar.$s.blockowner.changed", "geldar.$s.state.*.level", "geldar.$s.provenance.>", '_INBOX.>'); SubDeny = @($humanInbox + '>') }

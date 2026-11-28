@@ -12,7 +12,7 @@ The spec's runbook says `make shard SHARD=baseline up`; on this repo that is
   ./geldar.ps1 check                 Every check CI runs, in CI's order
   ./geldar.ps1 shard up <name>       Create missing secrets, rebuild the repo images, start compose/<name>.yml and wait until healthy (--rcon-host publishes RCON to the host)
   ./geldar.ps1 shard secrets <name>  Create missing files in compose/secrets/ (never overwrites)
-  ./geldar.ps1 shard nats-auth <name> [--local|--scratch]  Create the opt-in NATS users, server config and Thinker token in compose/secrets/ (decision 0067; untested live). phase0 in a git checkout needs --local; --scratch is for a clean git archive export only
+  ./geldar.ps1 shard nats-auth <name> [--local|--scratch [--subject-shard scratch-<name>]]  Create the opt-in NATS users, server config and Thinker token in compose/secrets/ (decision 0067; untested live). phase0 in a git checkout needs --local; --scratch is for a clean git archive export only; --subject-shard sets the subject prefix of a scratch run
   ./geldar.ps1 shard down <name>     Stop the shard (volumes are kept)
   ./geldar.ps1 shard status <name>   Show container health
   ./geldar.ps1 shard logs <name> [service]
@@ -38,6 +38,7 @@ $Rest = [string[]] @($args | Select-Object -Skip 1)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $Root = $PSScriptRoot
+. (Join-Path $Root 'deploy/nats-auth-users.ps1')
 
 # Use pnpm from PATH when present. Otherwise put a corepack shim for the version
 # package.json pins on PATH for this run (nested `pnpm -r` calls need it too).
@@ -339,10 +340,11 @@ function Assert-NatsAuthIntent([string] $Shard, [string[]] $Flags) {
 function Initialize-NatsAuth([string] $Shard, [string[]] $Flags = @()) {
   Get-ComposeFile $Shard | Out-Null
   Assert-NatsAuthIntent $Shard $Flags
+  $subjectShard = Get-SubjectShard $Shard $Flags
   $dir = Join-Path $Root 'compose/secrets'
   New-Item -ItemType Directory -Force $dir | Out-Null
   $conf = Join-Path $dir 'nats-auth.conf'
-  $users = Get-NatsUsers $Shard
+  $users = Get-NatsUsers $Shard $subjectShard
   $alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
   foreach ($user in $users.Keys) {
     $path = Join-Path $dir "nats-$user.txt"
@@ -383,69 +385,6 @@ function Initialize-NatsAuth([string] $Shard, [string[]] $Flags = @()) {
   [IO.File]::WriteAllText($conf, (($lines -join "`n") + "`n"), [Text.Encoding]::ASCII)
   Restrict-OwnerOnly $conf
   Write-Host 'created compose/secrets/nats-auth.conf'
-}
-
-# The per-user allow lists of decision 0087, the table the live test proves (threshold/mcp/test/nats-auth.it.test.ts).
-# Every subject starts with the shard, or is a KV bucket, a JetStream API subject or an inbox. No role is scoped to one
-# life: a life is not known when the file is written, so the application checks its own life's subjects.
-function Get-NatsUsers([string] $Shard) {
-  $s = $Shard
-  $js = @('$JS.API.>', '$JS.ACK.>', '_INBOX.>')
-  $kv = { param($b) "`$KV.$b.>" }
-  $mindTypes = @('wake', 'intent', 'action', 'plan_result', 'reflex_fired', 'speech', 'damage', 'death', 'sleep')
-  $table = [ordered]@{
-    body = @{ Pub = @("geldar.$s.>") + $js + @((& $kv 'geldar-life-registry'), (& $kv 'geldar-checkpoints'), (& $kv 'geldar-body-generation'), (& $kv 'geldar-skins'), (& $kv 'geldar-plans'), (& $kv 'geldar-seen'));
-      # Kino (decision 0075, review fix A): the body never publishes, and so never forges, the Kino feed or control subjects.
-      # Control (C7-03b1): the body never publishes a ctl.body request, so it cannot start or stop a body for an owner.
-      # State (0280): the body never publishes a level push, so it cannot forge a domain level. It still requests the
-      # proficiency subject (state.<life>.proficiency), which this deny does not match.
-      # Hearing (decision 0199, MH-CH): only the plugin publishes a hearing notice, so the body cannot forge one.
-      # Provenance (AN-28c): the body hears provenance and cannot forge it (the plugin is the only publisher).
-      # Sheet life (GX-NATS): the body cannot publish the life subtree; eventsink is its only publisher.
-      PubDeny = @("geldar.$s.kino.>", "geldar.$s.blockowner.changed", "geldar.$s.ctl.body.>", "geldar.$s.helper.body.>", "geldar.$s.state.*.level", "geldar.$s.body.*.hearing", "geldar.$s.provenance.>", "geldar.$s.life.>");
-      # Block ownership (decision 0165): the body queries geldar.<s>.blockowner.query (inside its geldar.<s>.> allow) and
-      # hears blockowner.changed; it is denied publishing changed, so it cannot forge an owner.
-      # State (AN-12b): the body hears only the level pushes (state.<life>.level); its request is in its Pub, and replies come on _INBOX.>.
-      Sub = @("geldar.$s.body.>", "geldar.$s.blockowner.changed", "geldar.$s.state.*.level", "geldar.$s.provenance.>", '_INBOX.>') }
-    # Hearing (decision 0199, MH-CH): the mind's body.> allow would cover the hearing subject, so it is denied by name.
-    mind = @{ Pub = @($mindTypes | ForEach-Object { "geldar.$s.$_" }) + $js + @("geldar.$s.body.>");
-      PubDeny = @("geldar.$s.body.*.hearing");
-      Sub = @('_INBOX.>') }
-    # State (0280, AN-02b, AN-12b): the eventsink publishes the level push (state.<life>.level) and subscribes to the
-    # request (state.<life>.proficiency, queue group state-service) on the state subtree, and replies on the inbox.
-    # Sheet life (GX-NATS): the eventsink publishes the sheet subject of each life (geldar.<s>.life.<id>.sheet); no other role may.
-    eventsink = @{ Pub = @("geldar.$s.dlq", "geldar.$s.state.>", "geldar.$s.life.*.sheet") + $js; Sub = @("geldar.$s.state.*.proficiency", '_INBOX.>') }
-    # Hearing (decision 0199, MH-CH): mcp's body.> allow would cover the hearing subject, so it is denied by name.
-    mcp = @{ Pub = @("geldar.$s.sovereign_call", "geldar.$s.body.>", (& $kv 'geldar-presence')) + $js; PubDeny = @("geldar.$s.body.*.hearing"); Sub = @('_INBOX.>') }
-    # Read-only (0137 item 3, 0087 correction): a KV watch and get on two buckets; no $KV publish, no $JS.API.>.
-    velocity = @{ Pub = @(foreach ($b in 'geldar-life-registry', 'geldar-skins') { "`$JS.API.STREAM.INFO.KV_$b"; "`$JS.API.CONSUMER.CREATE.KV_$b"; "`$JS.API.CONSUMER.CREATE.KV_$b.>"; "`$JS.API.CONSUMER.INFO.KV_$b.>"; "`$JS.API.CONSUMER.DELETE.KV_$b.>" }) + @('$JS.FC.>', '_INBOX.>'); Sub = @('_INBOX.>') }
-    # Kino: the plugin publishes the feed and reads the control subject, and cannot publish control (so it cannot forge a start).
-    # Maintenance (CD-1c): the plugin reads the notice subject and says the line; the deploy's publish is CD-1d.
-    # Block ownership (decision 0165): the plugin answers blockowner.query (replies go to the inbox) and publishes blockowner.changed;
-    # it is denied publishing the query itself.
-    # State (0280): paper is denied the level push too; the eventsink is the only publisher of it.
-    # Sheet life (GX-NATS): paper is denied the life subtree too; the eventsink is the only publisher of it.
-    paper = @{ Pub = @("geldar.$s.>") + $js; PubDeny = @("geldar.$s.kino.control", "geldar.$s.blockowner.query", "geldar.$s.ctl.body.>", "geldar.$s.helper.body.>", "geldar.$s.state.*.level", "geldar.$s.life.>"); Sub = @("geldar.$s.kino.control", "geldar.$s.maintenance", "geldar.$s.blockowner.query", '_INBOX.>') }
-    # Kino: Glass reads the feed and publishes control, and nothing else. Created with the others; mounted only by compose/colo-kino.yml.
-    kino = @{ Pub = @("geldar.$s.kino.control"); Sub = @("geldar.$s.kino.*.feed", '_INBOX.>') }
-    # Deploy (CD-1d): colo-notice.sh publishes the maintenance notice as this user and nothing else (no JetStream API, no Kino).
-    deploy = @{ Pub = @("geldar.$s.maintenance"); Sub = @('_INBOX.>') }
-    # Body control (C7-03b1, decision 0152 item 3): the supervisor answers geldar.<s>.ctl.body.> and replies to inboxes;
-    # it has no JetStream and no wider subject. The register service requests those ops and needs its inbox for replies.
-    # Body helper (C7-03c1): the supervisor requests the four verbs on their exact subjects; the helper hears them and replies to inboxes.
-    supervisor = @{ Pub = @('_INBOX.>') + @(@('start', 'stop', 'status', 'logtail') | ForEach-Object { "geldar.$s.helper.body.$_" }); Sub = @("geldar.$s.ctl.body.>", '_INBOX.>') }
-    register = @{ Pub = @("geldar.$s.ctl.body.>"); Sub = @('_INBOX.>') }
-    helper = @{ Pub = @('_INBOX.>'); Sub = @(@('start', 'stop', 'status', 'logtail') | ForEach-Object { "geldar.$s.helper.body.$_" }) }
-  }
-  # Scratch only (identity-seed of compose/opt-in/scratch.yml): creates the two identity KV buckets before velocity starts, and
-  # nothing else. Only the phase0 table (the shard scratch runs) has it, so the colo table and its generated file are unchanged.
-  # The bucket names are the ones golem creates (REGISTRY_BUCKET, SKINS_BUCKET); the JetStream API subjects are the create,
-  # info and update of each KV stream. Untested against a live server.
-  if ($s -eq 'phase0') {
-    $seedBuckets = 'geldar-life-registry', 'geldar-skins'
-    $table['seed'] = @{ Pub = @('$JS.API.INFO') + @(foreach ($b in $seedBuckets) { "`$JS.API.STREAM.CREATE.KV_$b"; "`$JS.API.STREAM.INFO.KV_$b"; "`$JS.API.STREAM.UPDATE.KV_$b" }) + @('_INBOX.>'); Sub = @('_INBOX.>') }
-  }
-  return $table
 }
 
 # Owner-only access, and a failure throws. On Windows: drop inherited ACL rules and grant the current user read and
@@ -614,7 +553,7 @@ Usage: ./geldar.ps1 <command> [args]
   ./geldar.ps1 check                 Every check CI runs, in CI's order
   ./geldar.ps1 shard up <name>       Create missing secrets, rebuild the repo images, start compose/<name>.yml and wait until healthy (--rcon-host publishes RCON to the host)
   ./geldar.ps1 shard secrets <name>  Create missing files in compose/secrets/ (never overwrites)
-  ./geldar.ps1 shard nats-auth <name> [--local|--scratch]  Create the opt-in NATS users, server config and Thinker token in compose/secrets/ (decision 0067; untested live). phase0 in a git checkout needs --local; --scratch is for a clean git archive export only
+  ./geldar.ps1 shard nats-auth <name> [--local|--scratch [--subject-shard scratch-<name>]]  Create the opt-in NATS users, server config and Thinker token in compose/secrets/ (decision 0067; untested live). phase0 in a git checkout needs --local; --scratch is for a clean git archive export only; --subject-shard sets the subject prefix of a scratch run
   ./geldar.ps1 shard down <name>     Stop the shard (volumes are kept)
   ./geldar.ps1 shard status <name>   Show container health
   ./geldar.ps1 shard logs <name> [service]

@@ -100,13 +100,18 @@ $exp = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ('item2-export-' 
 git archive -o (Join-Path $env:TEMP 'item2-export.tar') HEAD   # a clean archive with no .git (geldar.ps1 names this form)
 tar -xf (Join-Path $env:TEMP 'item2-export.tar') -C $exp.FullName
 Push-Location $exp.FullName
-./geldar.ps1 shard nats-auth phase0 --scratch                  # writes into compose/secrets/ of the export, not the export root
+./geldar.ps1 shard nats-auth phase0 --scratch --subject-shard scratch-item2   # writes into compose/secrets/ of the export, not the export root
 Pop-Location
 $secrets = Join-Path $exp.FullName 'compose/secrets'           # where the six files are copied from
 $authDir = Join-Path $env:TEMP ('item2-nats-' + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $authDir | Out-Null         # where they are copied to: the SCRATCH_NATS_AUTH_DIR of step 4
 Copy-Item (Join-Path $secrets 'nats-auth.conf'),(Join-Path $secrets 'nats-paper.txt'),(Join-Path $secrets 'nats-velocity.txt'),(Join-Path $secrets 'nats-eventsink.txt'),(Join-Path $secrets 'nats-seed.txt'),(Join-Path $secrets 'nats-body.txt') $authDir
+# Counts only, never print the config. The body grants must use the scratch subjects and no phase0 subject may remain.
+(Select-String -Path (Join-Path $authDir 'nats-auth.conf') -SimpleMatch 'geldar.scratch-item2').Count   # expect >= 2
+(Select-String -Path (Join-Path $authDir 'nats-auth.conf') -SimpleMatch 'geldar.phase0').Count         # expect 0
 ```
+
+`--subject-shard scratch-item2` (`Get-SubjectShard` in `geldar.ps1`) changes only the subject prefix of the table. The compose file and the `seed` user stay phase0's, so `nats-seed.txt` is still written. It is refused without `--scratch`, with `--local`, for any shard but phase0, and for a name that does not match `^scratch-[a-z0-9-]+$`; a refused run writes nothing.
 
 The generator (`geldar.ps1`, `shard nats-auth`) writes each NATS user to `compose/secrets/nats-<user>.txt` and the server config to `compose/secrets/nats-auth.conf`, so the copy source is `compose/secrets/`. Step 4 reads the five `NATS_FILES` from `$authDir`; step 6 reads `nats-body.txt` from it. Step 2 passed on the desktop as ops ran it (see "Observed"); the copy source above is the corrected one.
 
