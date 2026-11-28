@@ -18,6 +18,15 @@ geldar-mcp, onto the NeoForge shard project geldar-nf on the node. It is the nod
 before you start it. Stop at the first step that does not produce its expected output, do its rollback if it says one, and tell
 geldar-69. Never run two steps at once, and never skip ahead.
 
+## Order of the whole lane
+
+Run the steps in this order, each one only after its owner "go" and the previous step's expected output:
+
+1. N0, N1, N1b, N1a, N3a, N2, N3b, N3c (node environment values), N4, N5, N6, N7
+2. The Caddy runbook [nf-mcp-caddy.md](nf-mcp-caddy.md): one board-proxy restart, with DNS in place and the owner's approval
+3. Held packet 4: hand the ids and tokens to scriptorium, once kit 0.3.0 and the Mind-host CPU measurement are in. The MCP URL
+   form is `https://mcp.neoforge.<domain>/p/<life-dash-id>`
+
 ## Rules for every step
 
 - The ops account is uid 1001. Export `NF_SERVICE_UID=1001` and `NF_SECRETS_DIR=<node secrets-nf directory>` in the shell first.
@@ -293,7 +302,7 @@ Expected: `700 1001 /etc/geldar/tokens-nf` (the uid is `NF_SERVICE_UID`). `N2` t
 
 ## N2. Database (additive)
 
-Needs the admin image `geldar-admin:nf-live` from N3a, so run N3a first if it is not built. Take a `pg_dump` of `geldar_nf` through an owner-approved path first:
+Needs the admin image `geldar-admin:nf-live` from N3a, which runs before N2 in the order above. If the image is not built, stop and run N3a first. Take a `pg_dump` of `geldar_nf` through an owner-approved path first:
 that dump is the real rollback.
 
 ```sh
@@ -329,7 +338,7 @@ Expected: `0068` and `t`.
 ## N3a. Build the images and re-export the tree (allowed before P1)
 
 The node's source tree is an old exported commit: `compose/nf-live-rangers.yml` and `deploy/nf-rangers-lib.sh` are not on it.
-N3a brings the tree to merge commit `d8a4f21e1caad9c696663891c4ffb250303f07bd` or later and builds the images. It starts and
+N3a brings the tree to the main commit that contains both #991 and #992 (`<main commit with #991 and #992>`, see N3b) and builds the images. It starts and
 recreates no container.
 
 **Which path.** The supported path is the SAFE-EXPORT procedure in [nf-live-project.md](nf-live-project.md) (`git archive` of the
@@ -341,14 +350,14 @@ own src extract; it is not the path for this lane, and no nf CD is verified in t
    test -d <node checkout>/.git && git -C <node checkout> rev-parse HEAD || echo 'export (no .git)'
    test -e <node checkout>/compose/nf-live-rangers.yml && echo 'rangers overlay present' || echo 'rangers overlay absent'
    ```
-   Expected on the old tree: `rangers overlay absent`. If `present` and the commit is `d8a4f21e` or later, skip to step 5.
+   Expected on the old tree: `rangers overlay absent`. If `present` and the commit is `<main commit with #991 and #992>` or later, skip to step 5.
 
 2. On the trusted machine, export the commit. Keep the archive and the export outside any checkout. Run the same steps in pwsh 7
    on the desktop (its `tar` is bsdtar). Stop at the first failed step:
    ```sh
-   ARCH="$HOME/nf-export/d8a4f21e.tar"; LIST="$HOME/nf-export/d8a4f21e.list"; EXP="$HOME/nf-export/d8a4f21e"
+   ARCH="$HOME/nf-export/<main sha>.tar"; LIST="$HOME/nf-export/<main sha>.list"; EXP="$HOME/nf-export/<main sha>"
    mkdir -p "$EXP" && test -z "$(ls -A "$EXP")"
-   git archive -o "$ARCH" d8a4f21e1caad9c696663891c4ffb250303f07bd
+   git archive -o "$ARCH" <main sha>
    tar -tf "$ARCH" > "$LIST" && ! grep -E '^/|^[A-Za-z]:|(^|/)\.\.(/|$)' "$LIST"
    tar -xf "$ARCH" -C "$EXP" && test -e "$EXP/compose/nf-live-rangers.yml" && test -e "$EXP/deploy/nf-rangers-lib.sh"
    ```
@@ -366,7 +375,7 @@ own src extract; it is not the path for this lane, and no nf CD is verified in t
    Rollback: move the new tree aside and the backup back (UNVERIFIED that no running container mounts a path under the checkout;
    check `docker inspect -f '{{range .Mounts}}{{.Source}} {{end}}' <nf neoforge container>` before the move).
 
-4. (Only if the node tree is a git checkout instead: `git -C <node checkout> fetch` then `git -C <node checkout> merge --ff-only d8a4f21e1caad9c696663891c4ffb250303f07bd`.)
+4. (Only if the node tree is a git checkout instead: `git -C <node checkout> fetch` then `git -C <node checkout> merge --ff-only <main sha>`, where `<main sha>` is the main commit with #991 and #992.)
 
 5. Build the three images. `build` starts no container. The first command records any existing tags:
    ```sh
@@ -385,13 +394,22 @@ own src extract; it is not the path for this lane, and no nf CD is verified in t
 
 ## N3b. P1 gate and config (before N4)
 
-**Prerequisite P1 (hard gate).** Golem must accept `neoforge` as an RCON host. That change is PR #988, and it is held until
-geldar-69 merges it together with the Body recreation. `check_rangers_inputs` refuses `plan` and `up` without it. Do not start N4
-before P1 is merged and the five ranger Bodies are recreated from it. Without P1 the Bodies crash-loop under
-`restart: unless-stopped`, because they cannot reach RCON on `neoforge`.
+**Prerequisite P1 (hard gate).** Golem must accept `neoforge` as an RCON host. P1 is PR #988, MERGED as
+`437a432c6f6554f60589065c09f26c1758a83a79` and deployed to the golem image. `check_rangers_inputs` refuses `plan` and `up` without
+it, so the deploy still refuses without it. Do not start N4 before P1 is in the tree and the five ranger Bodies are recreated from
+it. Without P1 the Bodies crash-loop under `restart: unless-stopped`, because they cannot reach RCON on `neoforge`.
 
-If the tree must move to the P1 merge commit (`<P1 merge commit>`, UNVERIFIED sha), repeat N3a steps 2 and 3 at that commit, or
-step 4 on a git checkout. Then check the config, read only:
+Confirm P1 on the node tree after N3a (read only; the tree must be the one N3a exported):
+
+```sh
+grep -n 'neoforge' <node checkout>/golem/src/config.ts
+```
+
+Expected: the `IN_NETWORK_HOSTS` set includes `'neoforge'` (the line is `const IN_NETWORK_HOSTS = new Set([... 'neoforge'])`). No match means the tree predates P1: STOP.
+
+N3a must bring the tree to the main commit that contains both #991 and #992, which is later than `437a432c`. N4 needs #992 (it adds
+`NF_MCP_TRUSTED_PROXIES`). `d8a4f21e` is the floor for the overlay only; it is not enough for N4, so N3a exports the `<main commit with #991 and #992>` instead. Repeat N3a steps 2 and 3
+at that commit (`<main commit with #991 and #992>`), or step 4 on a git checkout. Then check the config, read only:
 
 ```sh
 docker compose -p geldar-nf -f compose/nf-live.yml -f compose/nf-live-rangers.yml config --quiet
@@ -399,11 +417,43 @@ docker compose -p geldar-nf -f compose/nf-live.yml -f compose/nf-live-rangers.ym
 
 Expected: nothing printed. Rollback: as N3a step 3, with the old backup.
 
-## N4. Bring the rangers up
+## N3c. Node environment values (read first, then set)
+
+Set these before N4. Each value is read first, and no value is written into the repo or this runbook.
+
+| Variable | Value | Where it is set | Check |
+|---|---|---|---|
+| `GELDAR_NF_MCP_UPSTREAM` | `127.0.0.1:46788` | the root-only `GELDAR_PUBLIC_ENV` file that `deploy/colo-public.sh` reads. The operator edits it; it has no default. Same form as `GELDAR_MCP_UPSTREAM`: `127.0.0.1:<port>` | `46788` is `RANGERS_PORT` in `deploy/nf-rangers-lib.sh` and the loopback publish in `compose/nf-live-rangers.yml` |
+| `NF_MCP_TRUSTED_PROXIES` | `<geldar-nf gateway>` | exported in the shell that runs `deploy/nf-deploy.sh` for N4 (PR #992 adds this variable; the tree needs #992, see N3b) | read the gateway, read only: `docker network inspect geldar-nf_nf --format '{{range .IPAM.Config}}{{.Gateway}}{{end}}'` |
+
+The `<geldar-nf gateway>` is the gateway address of the `geldar-nf` bridge network. Its subnet is auto-assigned, not pinned; it
+changes only if the network is recreated. Read it, do not type it from memory, and never write the address into the repo, this
+runbook or the step log: use the placeholder.
 
 ```sh
+docker network inspect geldar-nf_nf --format '{{range .IPAM.Config}}{{.Gateway}}{{end}}'
+```
+
+Expected: one address (the gateway). Empty output means the network name differs: STOP and read `docker network ls`.
+
+**UNVERIFIED:** that Docker's userland proxy presents this bridge gateway as the caller address on this node. The check is the
+first request (see N4): the address the MCP logs for the caller must equal `NF_MCP_TRUSTED_PROXIES` (the same check as
+`deploy/README.md`, "Live check for the trusted proxies"). If it differs, set `NF_MCP_TRUSTED_PROXIES` to the logged address and
+recreate `geldar-mcp` through `deploy/nf-deploy.sh` (the only verb that names it is `up`, which runs `rangers_up`:
+`up -d --wait --no-deps geldar-mcp` and the five Bodies; Compose recreates a container only if its config changed). Run it with the
+same `NF_RANGERS=on`, `NF_HUMAN`, `NF_TELEMETRY` and `NF_EXTRA_MODS` as N4, and check `plan` first with `DEPLOY_DRY_RUN=1`.
+Rollback: set the variable back and repeat `up`.
+
+## N4. Bring the rangers up
+
+Needs the N3c values in this shell first. The tree must be at or after the #991 and #992 merge (N3b).
+
+```sh
+export NF_MCP_TRUSTED_PROXIES=<geldar-nf gateway>
 NF_RANGERS=on NF_HUMAN=<same as the live run> NF_TELEMETRY=<same as the live run> NF_EXTRA_MODS=<same as the live run> DEPLOY_DRY_RUN=1 deploy/nf-deploy.sh plan
 ```
+
+Expected for the export: no output. `NF_MCP_TRUSTED_PROXIES` is the N3c value, read from the `geldar-nf_nf` gateway, never typed in.
 
 Expected: the plan lists the rangers step, which reads exactly:
 
@@ -419,6 +469,10 @@ NF_RANGERS=on NF_HUMAN=<same as the live run> NF_TELEMETRY=<same as the live run
 
 Expected: `geldar-mcp` healthy, `127.0.0.1:46788` listening (`ss -ltn | grep 46788`), and the five ranger containers `Up`.
 `docker logs <ranger container>` shows one JSON line per event with a `life_id`. The six base services keep their original uptime.
+
+Expected after the first MCP request: `docker logs --tail 20 <geldar-mcp container> 2>&1` shows the first logged caller address,
+and it equals `NF_MCP_TRUSTED_PROXIES` (the `geldar-nf` gateway exported above). If it differs, follow the N3c recheck; do not
+change the variable without reading the log line.
 
 **Join check on NeoForge 26.1.2 (sovereign Body).** Run it before any Mind starts. It is the check that a sovereign Body joins the
 NeoForge 26.1.2 shard; the P0 probe is the evidence for it (`docs/analysis/neoforge/p0-findings.md`).
