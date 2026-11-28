@@ -10,6 +10,8 @@ import { fileURLToPath } from 'node:url';
 
 export const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 export const SCRIPT = readFileSync(join(ROOT, 'geldar.ps1'), 'utf8');
+/** deploy/nats-auth-users.ps1: Get-SubjectShard and Get-NatsUsers, which geldar.ps1 dot-sources. */
+export const USERS_SCRIPT = readFileSync(join(ROOT, 'deploy', 'nats-auth-users.ps1'), 'utf8');
 export const SHARD = 'phase0';
 /** The compose files that only add to a base: never validated alone (geldar.ps1 Invoke-Check and ci.yml). */
 export const OVERLAYS = ['rcon-host.yml', 'nats-auth.yml', 'nats-auth-mcp.yml', 'colo-public.yml'];
@@ -156,10 +158,12 @@ export function subjectMatches(pattern: string, subject: string): boolean {
 
 /** The text of one top-level PowerShell function, from its keyword to the next top-level function. */
 export function functionBody(name: string): string {
-  const start = SCRIPT.indexOf(`function ${name}`);
-  if (start < 0) return '';
-  const next = SCRIPT.indexOf('\nfunction ', start + 1);
-  return SCRIPT.slice(start, next < 0 ? undefined : next);
+  // A function is in geldar.ps1 or in deploy/nats-auth-users.ps1 (the file geldar.ps1 dot-sources).
+  const text = [SCRIPT, USERS_SCRIPT].find((t) => t.includes(`function ${name}`));
+  if (text === undefined) return '';
+  const start = text.indexOf(`function ${name}`);
+  const next = text.indexOf('\nfunction ', start + 1);
+  return text.slice(start, next < 0 ? undefined : next);
 }
 
 export const hasPwsh =
@@ -222,6 +226,11 @@ export function renderGenerator(shard: string = SHARD, opts: RenderOptions = {})
   // The nf set is dot-sourced from deploy/ (geldar.ps1 Invoke-Shard), so the temp copy needs that file too.
   mkdirSync(join(dir, 'deploy'));
   copyFileSync(join(ROOT, 'deploy', 'nats-auth-nf.ps1'), join(dir, 'deploy', 'nats-auth-nf.ps1'));
+  // Get-SubjectShard and Get-NatsUsers: geldar.ps1 dot-sources this file at its top, so the temp copy needs it too.
+  copyFileSync(
+    join(ROOT, 'deploy', 'nats-auth-users.ps1'),
+    join(dir, 'deploy', 'nats-auth-users.ps1'),
+  );
   cpSync(join(ROOT, 'shards'), join(dir, 'shards'), { recursive: true });
   mkdirSync(join(dir, 'compose'));
   for (const f of readdirSync(join(ROOT, 'compose'))) {

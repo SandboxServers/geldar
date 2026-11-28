@@ -52,6 +52,7 @@ beforeAll(() => {
   const dir = mkdtempSync(join(tmpdir(), 'geldar-nats-state-'));
   try {
     copyFileSync(join(ROOT, 'geldar.ps1'), join(dir, 'geldar.ps1'));
+    cpSync(join(ROOT, 'deploy', 'nats-auth-users.ps1'), join(dir, 'deploy', 'nats-auth-users.ps1'));
     cpSync(join(ROOT, 'shards'), join(dir, 'shards'), { recursive: true });
     mkdirSync(join(dir, 'compose'));
     for (const f of readdirSync(join(ROOT, 'compose'))) {

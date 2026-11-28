@@ -385,6 +385,12 @@ The auth dir is generated in a clean export (`git archive` of main), never in th
 `compose/secrets/` (git-ignored) and reuses any file already there, so a clean export makes every scratch user fresh:
 no live Body, Mind or MCP password can reach the node.
 
+A run that drives a body under another scratch shard name (the item-2 harness runs as `scratch-item2`, `golem/src/bench/sheet/guard.ts`)
+adds `--subject-shard scratch-<name>`: `./geldar.ps1 shard nats-auth phase0 --scratch --subject-shard scratch-<name>`. Only the
+subject prefix of the generated grants changes (`geldar.scratch-<name>.`); the compose file, the `seed` user and the passwords are
+phase0's. The flag is refused without `--scratch`, with `--local`, for any shard but phase0, and for a name that does not match
+`^scratch-[a-z0-9-]+$`, and a refused run writes nothing. Without the flag the output is unchanged.
+
 The generated `nats-auth.conf` embeds every role's password. Treat the whole auth dir as secret, and delete it from the
 node after the run (step 6).
 
