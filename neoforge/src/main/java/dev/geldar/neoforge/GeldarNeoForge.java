@@ -30,6 +30,7 @@ public final class GeldarNeoForge {
     };
     private static volatile ExportLifecycle export;
     private static volatile MaintenanceLifecycle maintenance;
+    private static volatile BlockOwnerLifecycle blockOwner;
 
     public GeldarNeoForge() {
         NeoForge.EVENT_BUS.addListener(GeldarNeoForge::onServerStarting);
@@ -47,8 +48,30 @@ public final class GeldarNeoForge {
             ExportListeners.install(
                     config, ExportListeners.neoForgeBus(), ExportListeners.handlersFor(config, lifecycle, SINK), SINK);
             startMaintenance(config, event);
+            startBlockOwner(config);
         } catch (RuntimeException e) {
             SINK.warn("geldar_neoforge export disabled: setup failed (" + e.getClass().getSimpleName() + ")");
+        }
+    }
+
+    /** The block-owner record starts after the export; off unless blockowner.enabled is set with the export on. */
+    private static void startBlockOwner(ExportConfig config) {
+        try {
+            BlockOwnerConfig owner = BlockOwnerConfig.load(
+                    config, Path.of("config", ExportConfig.FILE_NAME), System::getenv, SINK);
+            if (!owner.enabled()) {
+                return;
+            }
+            BlockOwnerLifecycle lifecycle = new BlockOwnerLifecycle(
+                    config, owner, BlockOwnerLifecycle.DEFAULT_FILE, BlockOwnerLifecycle.natsLink(), SINK);
+            lifecycle.start();
+            blockOwner = lifecycle;
+            if (lifecycle.handlers().isPresent()) {
+                BlockOwnerListeners.install(owner, ExportListeners.neoForgeBus(), lifecycle.handlers().get(), SINK);
+                BlockOwnerListeners.installTick(lifecycle, ExportListeners.neoForgeBus(), SINK);
+            }
+        } catch (RuntimeException e) {
+            SINK.warn("geldar_neoforge block owner disabled: setup failed (" + e.getClass().getSimpleName() + ")");
         }
     }
 
@@ -69,6 +92,15 @@ public final class GeldarNeoForge {
     }
 
     private static void onServerStopping(ServerStoppingEvent event) {
+        BlockOwnerLifecycle owner = blockOwner;
+        blockOwner = null;
+        if (owner != null) {
+            try {
+                owner.stop();
+            } catch (RuntimeException e) {
+                SINK.warn("geldar_neoforge block owner did not stop cleanly (" + e.getClass().getSimpleName() + ")");
+            }
+        }
         MaintenanceLifecycle notices = maintenance;
         maintenance = null;
         if (notices != null) {
