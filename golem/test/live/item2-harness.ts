@@ -9,6 +9,12 @@ import { checkScratch } from '../../src/bench/sheet/guard.ts';
 import type { GolemConfig } from '../../src/config.ts';
 import { leaksIn } from '../../src/perception/provenance/leakage-scan.ts';
 
+/**
+ * The arena slot the item-2 live file builds its arena in. Must be a slot `arenaFor` accepts (0 to 10);
+ * the unit test in item2-harness.test.ts checks that.
+ */
+export const ITEM2_SLOT = 8;
+
 /** The four rows and the observation `kind` each must produce for the observer. */
 export const ROWS = [
   { row: 'break', kind: 'property_broken' },
