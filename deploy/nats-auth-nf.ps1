@@ -50,7 +50,9 @@ function Get-NfNatsUsers {
     # the stream, which it creates if missing (ensureStream: STREAM.INFO and STREAM.CREATE). Its subjects are geldar.nf.<type>
     # (EventEnvelope.subject). The export type list is not yet defined in neoforge/ (no mapping file), so the publish is one
     # token under nf; maintenance is denied because the deploy publishes it, and the dead letter because the sink does.
-    neoforge = @{ Pub = @("geldar.$s.*") + $streamApi + @('_INBOX.>'); PubDeny = @("geldar.$s.maintenance", "geldar.$s.dlq"); Sub = @("geldar.$s.maintenance", '_INBOX.>') }
+    # Block ownership (P4-4): the mod answers blockowner.query (a subscribe) and publishes blockowner.changed. The changed subject
+    # has four tokens, so geldar.$s.* does not cover it; it is granted by name here, the same way paper's query is denied by name.
+    neoforge = @{ Pub = @("geldar.$s.*", "geldar.$s.blockowner.changed") + $streamApi + @('_INBOX.>'); PubDeny = @("geldar.$s.maintenance", "geldar.$s.dlq"); Sub = @("geldar.$s.maintenance", "geldar.$s.blockowner.query", '_INBOX.>') }
     # The eventsink (colo's table, narrowed): the dead letter and the state push, the proficiency request on the state subtree.
     sink = @{ Pub = @("geldar.$s.dlq", "geldar.$s.state.>", '$JS.API.INFO') + $sinkApi + @('_INBOX.>'); Sub = @("geldar.$s.state.*.proficiency", '_INBOX.>') }
     # Deploy (CD-1d): the operator's maintenance notice is published as this user and nothing else.

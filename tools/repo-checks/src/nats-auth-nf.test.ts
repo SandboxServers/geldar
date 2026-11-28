@@ -115,9 +115,9 @@ const EXPECTED: Record<
   { pub: string[]; deny: string[]; sub: string[]; subDeny?: string[] }
 > = {
   neoforge: {
-    pub: ['geldar.nf.*', ...STREAMS.flatMap(streamApi), '_INBOX.>'],
+    pub: ['geldar.nf.*', 'geldar.nf.blockowner.changed', ...STREAMS.flatMap(streamApi), '_INBOX.>'],
     deny: ['geldar.nf.maintenance', 'geldar.nf.dlq'],
-    sub: ['geldar.nf.maintenance', '_INBOX.>'],
+    sub: ['geldar.nf.maintenance', 'geldar.nf.blockowner.query', '_INBOX.>'],
   },
   sink: {
     pub: [
@@ -422,10 +422,13 @@ describe.skipIf(!hasPwsh)(
       }
     });
 
-    it('gives the NeoForge mod no publish on maintenance or the dead letter, and no wider subject than geldar.nf.*', () => {
+    it('gives the NeoForge mod no publish on maintenance or the dead letter, and no wider subject than geldar.nf.* and the block-owner changed subject', () => {
       const mod = entry('neoforge');
       expect(mod?.deny).toEqual(['geldar.nf.maintenance', 'geldar.nf.dlq']);
-      expect(mod?.pub.filter((s) => s.startsWith('geldar.'))).toEqual(['geldar.nf.*']);
+      expect(mod?.pub.filter((s) => s.startsWith('geldar.'))).toEqual([
+        'geldar.nf.*',
+        'geldar.nf.blockowner.changed',
+      ]);
     });
 
     it('lets the sink send every JetStream subject its client builds (computed, not restated)', () => {

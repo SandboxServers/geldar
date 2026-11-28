@@ -32,6 +32,8 @@ Run the steps in this order, each one only after its owner "go" and the previous
 - The ops account is uid 1001. Export `NF_SERVICE_UID=1001` and `NF_SECRETS_DIR=<node secrets-nf directory>` in the shell first.
   Run commands from the node tree (`<node tree>`), the directory that holds `compose/`.
 - Use `DEPLOY_DRY_RUN=1` first wherever the script supports it.
+- Run the deploy script as `bash deploy/nf-deploy.sh ...`, never `sh deploy/nf-deploy.sh`: on the node `sh` is dash, and dash
+  fails on the script's `pipefail`. Every command below uses `bash`.
 - Never print the contents of a secret file. Use `test -s`, `stat -c '%a %U'`, or `sha256sum` to check a file.
 - Never run `docker compose down`, anything with `--volumes`, or any recreate that names `neoforge`, `postgres` or `nats`.
   Never use a pattern kill (`pkill`, `killall`).
@@ -495,7 +497,7 @@ Set these before N4. Each value is read first, and no value is written into the 
 | Variable | Value | Where it is set | Check |
 |---|---|---|---|
 | `GELDAR_NF_MCP_UPSTREAM` | `127.0.0.1:46788` | the root-only `GELDAR_PUBLIC_ENV` file that `deploy/colo-public.sh` reads. The operator edits it; it has no default. Same form as `GELDAR_MCP_UPSTREAM`: `127.0.0.1:<port>` | `46788` is `RANGERS_PORT` in `deploy/nf-rangers-lib.sh` and the loopback publish in `compose/nf-live-rangers.yml` |
-| `NF_MCP_TRUSTED_PROXIES` | `<geldar-nf gateway>` | exported in the shell that runs `deploy/nf-deploy.sh` for N4 (PR #992 adds this variable; the tree needs #992, see N3b) | read the gateway, read only: `docker network inspect geldar-nf_nf --format '{{range .IPAM.Config}}{{.Gateway}}{{end}}'` |
+| `NF_MCP_TRUSTED_PROXIES` | `<geldar-nf gateway>` | exported in the shell that runs `bash deploy/nf-deploy.sh` for N4 (PR #992 adds this variable; the tree needs #992, see N3b) | read the gateway, read only: `docker network inspect geldar-nf_nf --format '{{range .IPAM.Config}}{{.Gateway}}{{end}}'` |
 
 The `<geldar-nf gateway>` is the gateway address of the `geldar-nf` bridge network. Its subnet is auto-assigned, not pinned; it
 changes only if the network is recreated. Read it, do not type it from memory, and never write the address into the repo, this
@@ -510,7 +512,7 @@ Expected: one address (the gateway). Empty output means the network name differs
 **UNVERIFIED:** that Docker's userland proxy presents this bridge gateway as the caller address on this node. The check is the
 first request (see N4): the address the MCP logs for the caller must equal `NF_MCP_TRUSTED_PROXIES` (the same check as
 `deploy/README.md`, "Live check for the trusted proxies"). If it differs, set `NF_MCP_TRUSTED_PROXIES` to the logged address and
-recreate `geldar-mcp` through `deploy/nf-deploy.sh` (the only verb that names it is `up`, which runs `rangers_up`:
+recreate `geldar-mcp` through `bash deploy/nf-deploy.sh` (the only verb that names it is `up`, which runs `rangers_up`:
 `up -d --wait --no-deps geldar-mcp` and the five Bodies; Compose recreates a container only if its config changed). Run it with the
 same `NF_RANGERS=on`, `NF_HUMAN`, `NF_TELEMETRY` and `NF_EXTRA_MODS` as N4, and check `plan` first with `DEPLOY_DRY_RUN=1`.
 Rollback: set the variable back and repeat `up`.
@@ -521,7 +523,7 @@ Needs the N3c values in this shell first. The tree must be at or after the #991 
 
 ```sh
 export NF_MCP_TRUSTED_PROXIES=<geldar-nf gateway>
-NF_RANGERS=on NF_HUMAN=<same as the live run> NF_TELEMETRY=<same as the live run> NF_EXTRA_MODS=<same as the live run> DEPLOY_DRY_RUN=1 deploy/nf-deploy.sh plan
+NF_RANGERS=on NF_HUMAN=<same as the live run> NF_TELEMETRY=<same as the live run> NF_EXTRA_MODS=<same as the live run> DEPLOY_DRY_RUN=1 bash deploy/nf-deploy.sh plan
 ```
 
 Expected for the export: no output. `NF_MCP_TRUSTED_PROXIES` is the N3c value, read from the `geldar-nf_nf` gateway, never typed in.
@@ -535,12 +537,20 @@ rangers (NF_RANGERS=on, after the steps above): up -d --wait --no-deps geldar-mc
 and no recreate of nats, neoforge, velocity, eventsink or postgres. The `46788` is `RANGERS_PORT` in `deploy/nf-rangers-lib.sh`.
 
 ```sh
-NF_RANGERS=on NF_HUMAN=<same as the live run> NF_TELEMETRY=<same as the live run> NF_EXTRA_MODS=<same as the live run> deploy/nf-deploy.sh up
+NF_RANGERS=on NF_HUMAN=<same as the live run> NF_TELEMETRY=<same as the live run> NF_EXTRA_MODS=<same as the live run> bash deploy/nf-deploy.sh up
 ```
 
-Order, from `deploy/nf-rangers-lib.sh` (`rangers_up`): two steps, each `--no-deps`, so the deploy starts nothing else. First `docker compose ... up -d --wait --no-deps geldar-mcp` alone. geldar-mcp creates the NATS KV bucket `geldar-presence`, and the five Bodies only open and watch it with no retry, so they must not start before it exists. Only when that step succeeds (healthy), the second step runs: `docker compose ... up -d --wait --no-deps` with the five Bodies (ranger-yellow ranger-green ranger-blue ranger-red ranger-pink). If the first step fails, the deploy stops and the Bodies are not started; run `up` again. There is still no `depends_on` in the overlay, and the deploy does not query NATS: the healthy MCP is the signal. Fallback stop rule: if a Body still logs a presence watch error, check the bucket (below); once it is listed, restart only that Body with `docker restart <ranger container>`. Never restart a base service and never run `down`.
+Order, from `deploy/nf-rangers-lib.sh` (`rangers_up`): this one `up` command runs two stages, each `--no-deps`, so the deploy starts
+nothing else. Stage 1 is `docker compose ... up -d --wait --no-deps geldar-mcp` alone; it returns when geldar-mcp is healthy. Stage 2
+is `up -d --wait --no-deps` with the five Bodies (ranger-yellow ranger-green ranger-blue ranger-red ranger-pink), and runs only when
+stage 1 succeeded. If stage 1 fails, the Bodies are not started; run `up` again. Both stages run inside one command, so no presence
+check can sit between them: the presence check is the one after N4 (below). geldar-mcp creates the NATS KV bucket `geldar-presence`,
+and the Bodies open and watch it with no retry. There is no `depends_on` in the overlay, and the deploy does not query NATS: the
+healthy MCP is the signal. In the real N2/N4 run the bucket existed as soon as the MCP was healthy. Fallback: if a Body logs a
+presence watch error, wait until the bucket is listed (the N4 check below), then restart only that Body with
+`docker restart <ranger container>`. Never restart a base service and never run `down`.
 
-Expected: `geldar-mcp` healthy, `127.0.0.1:46788` listening (`ss -ltn | grep 46788`), and the five ranger containers `Up`. Then `KV_geldar-presence` is listed by the N1b read (`docker exec <nf nats container> wget -qO- 'http://127.0.0.1:8222/jsz?streams=1' | grep -o 'KV_geldar-[a-z-]*'`). If it is not listed, STOP and tell geldar-69.
+Expected: `geldar-mcp` healthy, `127.0.0.1:46788` listening (`ss -ltn | grep 46788`), and the five ranger containers `Up`. Then, after the whole `up` has returned, the presence check: `KV_geldar-presence` is listed by the N1b read (`docker exec <nf nats container> wget -qO- 'http://127.0.0.1:8222/jsz?streams=1' | grep -o 'KV_geldar-[a-z-]*'`). If it is not listed, STOP and tell geldar-69.
 `docker logs <ranger container>` shows one JSON line per event with a `life_id`. The six base services keep their original uptime.
 
 Expected after the first MCP request: `docker logs --tail 20 <geldar-mcp container> 2>&1` shows the first logged caller address,
@@ -575,12 +585,32 @@ NeoForge 26.1.2 shard; the P0 probe is the evidence for it (`docs/analysis/neofo
    read-only `snapshot` request for one life, from the `mcp` user (the client check in N1 step 12), must get a reply. No reply
    within the timeout means STOP and tell geldar-69.
 
-   **Ordering.** geldar-mcp creates `geldar-presence` and the five Bodies watch it; the start order is the one described in N4. A Body may retry until the bucket exists. Check the ranger log for retries, and the bucket (N1b), before you call the join check failed.
+   **Ordering.** geldar-mcp creates `geldar-presence` in stage 1 of N4, and the five Bodies start in stage 2 of the same command. The
+presence check is the one after N4, and the fallback in N4 applies if a Body logs a presence watch error. Check the ranger log and the bucket (N1b) before you call the join check failed.
 
 **If any join check fails, tell geldar-69 before anything else, and do not start a Mind.**
 
-**Rollback.** `NF_RANGERS=on deploy/nf-deploy.sh rangers-down` stops and removes the six rangers-lane containers only. The base
+**Rollback.** `NF_RANGERS=on bash deploy/nf-deploy.sh rangers-down` stops and removes the six rangers-lane containers only. The base
 services are not touched.
+
+**Observed 2026-11-28 (the N2/N4 run).** The `up` above showed the expected outcome: `geldar-mcp` healthy first, then the five
+Bodies; velocity admitted all five (`Admitted` lines, one per ranger); no container restarted; the six base services unchanged, with
+the neoforge config hash prefix `e75fa1f0` the same as before. The identity-seed one-shot was recreated, which is expected.
+
+## Known gap: block-owner lookups
+
+The Bodies log `block owner query for world X,Z failed: RequestError: no responders: 'geldar.nf.blockowner.query'` about every
+5 seconds. The only responder for that subject is Geldar-Core on Paper (CoreProtect). Nothing answers it on NeoForge.
+
+This is not only log noise. Golem treats an unanswered lookup as unknown, and unknown as protected
+(`golem/src/actions/protected-blocks.ts`). On this shard the Bodies therefore refuse to dig or place on blocks the lookup cannot
+place, natural terrain included. That refusal is the known effect of this gap.
+
+- Until a NeoForge responder exists, treat the log lines as expected and the refusals as the known effect. Do not treat them as a
+  bring-up failure.
+- The owner decided to build a NeoForge responder. Its plan is `docs/analysis/neoforge/p4-block-owner-responder.md`, which is being
+  written and is not on main yet; the name is given in plain text, not as a link.
+- No golem switch is planned. A switch would be a change to `golem/**`, and that recreates the Colo Bodies.
 
 ## N5. Registration (through rangers-admin)
 
@@ -640,7 +670,7 @@ report it. Then the owner joins with the human client and looks.
 ## N8. Whole-lane rollback
 
 ```sh
-NF_RANGERS=on deploy/nf-deploy.sh rangers-down
+NF_RANGERS=on bash deploy/nf-deploy.sh rangers-down
 ```
 
 Then remove `NF_RANGERS` from the environment. The four new secret files and the two conf users may stay. What stays behind:
@@ -697,5 +727,11 @@ two things: kit 0.3.0, and the Mind-host CPU measurement. The MCP URL is loopbac
 public route and the Host allow-list for nf are not set up. Tokens are minted by `token-mint` into a 0700 directory and delivered
 through the owner's channel only, never into the repo or a log. Before that hand-off, geldar-69 flips `presence.start` to `on_demand`
 if the owner chose `always`.
+
+**Registration status (through N5, 2026-11-28).** Done by geldar-69's ops with the owner (the owner's id is `<owner id>` here and is
+not written into the repo). Cap 5. Harness `copilot`. Model `mai-code-2-flash`, a Copilot model id; the player launcher needs a model
+per player. Skins `classic`.
+
+**Hand-off to scriptorium stays HELD** until kit 0.3.0 and the second MCP base exist (see [nf-mcp-caddy.md](nf-mcp-caddy.md)).
 
 Nothing in this runbook starts a Mind. Stop before packet 4 and tell geldar-69.
