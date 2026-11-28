@@ -41,7 +41,7 @@ const STUB_SCRIPTS: Record<string, string> = {
     'case "$1" in',
     '  ps) case "$*" in *compose.service*) printf "%s\\n" "$DOCKER_PS_ROWS" ;; esac; exit 0 ;;',
     // FAIL_MCP set: the geldar-mcp-only up exits 1 (the rangers up stop-on-failure case).
-  '  compose) case "$*" in *" ps "*) printf "%s\\n" "$COMPOSE_PS" ;; *" --no-deps geldar-mcp"*) [ -z "$FAIL_MCP" ] || exit 1 ;; esac; exit 0 ;;',
+    '  compose) case "$*" in *" ps "*) printf "%s\\n" "$COMPOSE_PS" ;; *" --no-deps geldar-mcp"*) [ -z "$FAIL_MCP" ] || exit 1 ;; esac; exit 0 ;;',
     '  volume) exit 0 ;;',
     '  run) exit 0 ;;',
     'esac',
@@ -416,7 +416,9 @@ describe('nf-deploy.sh rangers lane (NF_RANGERS)', () => {
     const compose = calls(repo).filter((l) => l.startsWith('docker compose -p'));
     const mcp = compose.filter((l) => / up -d --wait --no-deps geldar-mcp$/.test(l));
     const bodies = compose.filter((l) =>
-      / up -d --wait --no-deps ranger-yellow ranger-green ranger-blue ranger-red ranger-pink$/.test(l),
+      / up -d --wait --no-deps ranger-yellow ranger-green ranger-blue ranger-red ranger-pink$/.test(
+        l,
+      ),
     );
     expect(mcp).toHaveLength(1);
     expect(bodies).toHaveLength(1);
@@ -429,7 +431,9 @@ describe('nf-deploy.sh rangers lane (NF_RANGERS)', () => {
     const repo = makeRepo();
     const res = run(repo, { env: { FAIL_MCP: '1' }, args: ['up', '--local'] });
     expect(res.status).not.toBe(0);
-    expect(res.stderr).toMatch(/geldar-mcp did not become healthy; the five ranger Bodies were not started/);
+    expect(res.stderr).toMatch(
+      /geldar-mcp did not become healthy; the five ranger Bodies were not started/,
+    );
     const compose = calls(repo).filter((l) => l.startsWith('docker compose -p'));
     expect(compose.some((l) => / up -d --wait --no-deps geldar-mcp$/.test(l))).toBe(true);
     expect(compose.some((l) => /ranger-yellow|ranger-red/.test(l))).toBe(false);
