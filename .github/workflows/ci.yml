@@ -2,9 +2,10 @@
 # check, `ci gate`, which passes only when every job below passed. There is no workflow-level paths filter, so
 # `ci gate` always reports. Instead the `changes` job diffs the change against its base: when every changed path is
 # documentation (docs/**, or Markdown outside prompts/; tools/repo-checks/src/docs-only.ts), the heavy jobs are
-# skipped and the gate accepts "skipped" for them. `typescript` always runs, because its tests read docs/.
+# skipped and the gate accepts "skipped" for them. `typescript` always runs, because its tests read docs/, except on
+# a push already verified by a passed merge-queue run.
 # A push to main repeats the merge-queue run on the same SHA: when a merge-queue run already passed on it, the
-# `changes` job sets already_verified, the heavy jobs skip, and `ci gate` passes with a skipped line naming that run.
+# `verify` job sets already_verified, the heavy jobs skip, and `ci gate` passes with a skipped line naming that run.
 # workflow_dispatch, or a base that cannot be fetched, runs the whole suite. A job whose part of the repo does
 # not exist yet (plugin/, compose/) says so and passes; the packet that creates
 # that part makes the job do real work. Mirrors `./geldar.ps1 check`, except
@@ -34,11 +35,8 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      actions: read
     outputs:
       docs_only: ${{ steps.classify.outputs.docs_only }}
-      already_verified: ${{ steps.verified.outputs.already_verified }}
-      verified_run: ${{ steps.verified.outputs.verified_run }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -66,9 +64,20 @@ jobs:
           fi
           git diff --no-renames --name-only "$base" HEAD > "$RUNNER_TEMP/changed.txt"
           node tools/repo-checks/src/docs-only.ts < "$RUNNER_TEMP/changed.txt" | tee -a "$GITHUB_OUTPUT"
-      # A push to main repeats the merge-queue run on the same commit. If a merge-queue run of this workflow already
-      # succeeded on github.sha, the heavy jobs are skipped and `ci gate` reports why. Fail-safe: any error or
-      # unexpected reply leaves already_verified=false, so the whole suite runs. Other events never set it.
+  # A push to main repeats the merge-queue run on the same commit. If a merge-queue run of this workflow already
+  # succeeded on github.sha, the heavy jobs are skipped and `ci gate` reports why. Fail-safe: any error or
+  # unexpected reply leaves already_verified=false, so the whole suite runs. Other events never set it.
+  # No checkout: the job only asks the API, so `typescript` waits for a runner start, not for `changes`.
+  verify:
+    name: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      actions: read
+    outputs:
+      already_verified: ${{ steps.verified.outputs.already_verified || 'false' }}
+      verified_run: ${{ steps.verified.outputs.verified_run }}
+    steps:
       - name: a passed merge-queue run already covers this SHA (push to main only)
         id: verified
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -96,8 +105,8 @@ jobs:
 
   typescript:
     name: typescript
-    needs: changes
-    if: needs.changes.outputs.already_verified != 'true'
+    needs: verify
+    if: needs.verify.outputs.already_verified != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -123,8 +132,8 @@ jobs:
 
   plugin:
     name: plugin
-    needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_verified != 'true'
+    needs: [changes, verify]
+    if: needs.changes.outputs.docs_only != 'true' && needs.verify.outputs.already_verified != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -159,8 +168,8 @@ jobs:
   # shows a network error (never for a test failure). Gradle's dependency cache is kept by setup-gradle, as in `plugin`.
   neoforge:
     name: neoforge
-    needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_verified != 'true'
+    needs: [changes, verify]
+    if: needs.changes.outputs.docs_only != 'true' && needs.verify.outputs.already_verified != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -234,8 +243,8 @@ jobs:
 
   compose:
     name: compose
-    needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_verified != 'true'
+    needs: [changes, verify]
+    if: needs.changes.outputs.docs_only != 'true' && needs.verify.outputs.already_verified != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -309,8 +318,8 @@ jobs:
 
   sql:
     name: sql
-    needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_verified != 'true'
+    needs: [changes, verify]
+    if: needs.changes.outputs.docs_only != 'true' && needs.verify.outputs.already_verified != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     services:
@@ -355,8 +364,8 @@ jobs:
 
   images:
     name: images
-    needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_verified != 'true'
+    needs: [changes, verify]
+    if: needs.changes.outputs.docs_only != 'true' && needs.verify.outputs.already_verified != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -387,8 +396,8 @@ jobs:
 
   integration:
     name: integration
-    needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_verified != 'true'
+    needs: [changes, verify]
+    if: needs.changes.outputs.docs_only != 'true' && needs.verify.outputs.already_verified != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:
@@ -507,7 +516,7 @@ jobs:
   gate:
     name: ci gate
     if: always()
-    needs: [changes, typescript, plugin, neoforge, compose, sql, images, integration]
+    needs: [changes, verify, typescript, plugin, neoforge, compose, sql, images, integration]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
@@ -517,8 +526,8 @@ jobs:
           CHANGES: ${{ needs.changes.result }}
           TYPESCRIPT: ${{ needs.typescript.result }}
           DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
-          VERIFIED: ${{ needs.changes.outputs.already_verified }}
-          VERIFIED_RUN: ${{ needs.changes.outputs.verified_run }}
+          VERIFIED: ${{ needs.verify.outputs.already_verified }}
+          VERIFIED_RUN: ${{ needs.verify.outputs.verified_run }}
         run: |
           echo "job results: $RESULTS (docs only: ${DOCS_ONLY:-unset}, already verified: ${VERIFIED:-unset})"
           if [ "$CHANGES" != success ]; then
@@ -526,6 +535,10 @@ jobs:
             exit 1
           fi
           if [ "$VERIFIED" = true ]; then
+            if [ -z "$VERIFIED_RUN" ]; then
+              echo "::error::verified without a run id"
+              exit 1
+            fi
             # Only `skipped` is allowed here, and only because the heavy jobs were skipped as already verified.
             for r in $RESULTS; do
               if [ "$r" != success ] && [ "$r" != skipped ]; then
