@@ -19,13 +19,22 @@ A Mind sleeps in `wait` (up to 240 s). A line from a person wakes it only when t
 6. `McpWakeReason` in `contract/schemas/mcp-common.schema.json` gains `human_chat_nearby`. The enum is PROVISIONAL, so this record is the decision it asks for. No prose is added for the agent: the agent sees the `wake_reason` value and the existing overheard digest line.
 7. Nothing in the wake, its text or its payload says the agent is watched, and nothing carries the speaker's account identity beyond the speaker name that the overheard path already carries.
 
+## NF speech path (evidence)
+
+How a speaker's name reaches `isAgentPlayer` on the NeoForge shard:
+
+- The Body logs in with its life id as the username (`golem/src/players/main.ts:157`).
+- The speech `from` is the `bot.players` username from the uuid lookup (`golem/src/voice/ears.ts:98-103`), so it is the life id.
+- The nf Postgres events table over the last 6 h stores speech `from` values only as the five life ids (about 3480 rows) and the human's name (75 rows). No display name such as `TurboRed` has ever been stored.
+- The `senderName` fallback in `ears.ts` has not fired in that window. It cannot be proven never to fire, so the display-name rule in `isAgentPlayer` (remembered per process from speakers seen as life ids, `threshold/mcp/src/config.ts`) is the backstop: a display name that arrives after its life id has spoken is classed as an agent and does not wake a Mind. A display name that has not yet been seen as a life id is still classed as a person. This is a loop guard, not identity (see the comment on `isAgentPlayer`).
+
 ## Why
 
 Overheard chat that never wakes is the reason replies were late. The window keeps chat spam from spending tokens: at most one human-chat wake per window, and a line held by the window or by min_spacing is delivered with the next wake rather than waiting for the 240 s timeout.
 
 ## Consequences
 
-- Open: `isAgentPlayer` classes by name shape alone. Minecraft account names may contain underscores and lowercase letters, so a person whose account name is `ag_<name>_<nn>` is classed as an agent and their unaddressed lines do not wake the Mind (fail-quiet, not a grant of any power). Bot ingress does not prevent it on its own: Velocity admits only names in the life registry, which only agent bodies and the host helper write. The human path (the separate online-mode spectator proxy, 0137) has no such name check in this repo, and that path is an unbuilt known gap (0364). The check is case-sensitive. Not changed here; a later change should reserve the `ag_` shape for registered lives or check the registry.
+- Open: `isAgentPlayer` classes by life id shape, and by display name only after that life id has spoken in the process (the loop guard above). Minecraft account names may contain underscores and lowercase letters, so a person whose account name is `ag_<name>_<nn>` is classed as an agent and their unaddressed lines do not wake the Mind (fail-quiet, not a grant of any power). Bot ingress does not prevent it on its own: Velocity admits only names in the life registry, which only agent bodies and the host helper write. The human path (the separate online-mode spectator proxy, 0137) has no such name check in this repo, and that path is an unbuilt known gap (0364). The check is case-sensitive. Not changed here; a later change should reserve the `ag_` shape for registered lives or check the registry.
 - Open: on NF, until proximity chat lands (`docs/analysis/sheet/neoforge-chat-plan.md`), every person's line in the shard wakes every Mind (item 2). This is the owner's accepted trade-off for the five rangers; revert or gate it per shard if that changes.
 - Known gap: the mock does not emit `human` on speech (`threshold/mcp-mock/src/player-sim.ts`) and does not pass `lastHumanChatWakeMs` (`threshold/mcp-mock/src/sim/wait.ts`), so mock scenarios never produce `human_chat_nearby`. The wake logic is covered by unit tests only. Not changed here.
 - Kit follow-up (scriptorium, separate repo, not changed here): the kit must accept `human_chat_nearby` as a valid `wake_reason` value wherever it validates or switches on the reason, and must treat it like any other wake, a reason to think now and not an error. A kit that rejects unknown reasons will fail on a wait result carrying it.

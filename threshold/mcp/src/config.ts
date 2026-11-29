@@ -177,14 +177,50 @@ export function lifeIdFor(playerId: string): string {
   return playerId.replaceAll('-', '_');
 }
 
+/** The most display names `AgentDisplayNames` keeps; the oldest is dropped past this. */
+const AGENT_DISPLAY_NAMES_CAP = 256;
+
 /**
- * Whether a player is an agent: its name derives to an `ag_` life id. Anyone else is a person.
- * Case-sensitive: `LIFE_ID` takes lowercase only, so `AG-Jason-01` is a person. Known gap (0483):
- * a human account named like an ag_ id (for example `ag_bob_12`) is treated as an agent, so its
- * unaddressed lines do not wake a Mind. Nothing in this code prevents that name.
+ * The display forms of the ag_ life ids that have spoken in this process: `ag_turbored_01` is
+ * remembered as `turbored`. Bounded: the oldest name is dropped past `AGENT_DISPLAY_NAMES_CAP`.
  */
-export function isAgentPlayer(playerId: string): boolean {
-  return LIFE_ID.test(lifeIdFor(playerId));
+export class AgentDisplayNames {
+  private readonly names = new Set<string>();
+
+  /** Remembers the display form of `playerId` when it derives to an ag_ life id; any other name is ignored. */
+  note(playerId: string): void {
+    const lifeId = lifeIdFor(playerId);
+    if (!LIFE_ID.test(lifeId)) return;
+    const display = lifeId.slice(lifeId.indexOf('_') + 1, lifeId.lastIndexOf('_'));
+    this.names.delete(display);
+    if (this.names.size >= AGENT_DISPLAY_NAMES_CAP) {
+      const oldest = this.names.values().next();
+      if (!oldest.done) this.names.delete(oldest.value);
+    }
+    this.names.add(display);
+  }
+
+  /** Whether `name`, in any case, is the display form of an ag_ life id seen by `note`. */
+  knows(name: string): boolean {
+    return this.names.has(name.trim().toLowerCase());
+  }
+}
+
+/**
+ * Whether a player is an agent. Its name derives to an `ag_` life id (`ag-jason-01`), or it is the
+ * display form of an ag_ life id that has spoken (`TurboRed` after `ag_turbored_01`, see `displayNames`).
+ * Anyone else is a person. The life id shape is case-sensitive: `LIFE_ID` takes lowercase only.
+ *
+ * The display-name rule is a conservative loop guard, not identity. It is not a shape rule: `Cadacious`
+ * has the same shape as `TurboRed`, so a shape rule would class ordinary names as agents. A person who
+ * chose the display name of a life that has spoken is treated as an agent and does not wake Minds.
+ * Names are plain usernames on Paper and NeoForge (`golem/src/voice/ears.ts`), so this is a fallback only.
+ * Known gap (0483): a human account named like an ag_ id (for example `ag_bob_12`) is treated as an agent,
+ * so its unaddressed lines do not wake a Mind. Nothing in this code prevents that name.
+ */
+export function isAgentPlayer(playerId: string, displayNames?: AgentDisplayNames): boolean {
+  if (LIFE_ID.test(lifeIdFor(playerId))) return true;
+  return displayNames?.knows(playerId) ?? false;
 }
 
 /** Reads the shard file and the environment and builds the configuration. Throws on the first problem. */
