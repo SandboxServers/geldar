@@ -27,6 +27,16 @@ describe('ci.yml compose render list', () => {
     expect(ci).toMatch(/-f compose\/nf-live\.yml -f compose\/nf-live-human\.yml config --quiet/);
   });
 
+  it('names nf-live-blockowner.yml in the skip list', () => {
+    expect(skipped.has('nf-live-blockowner.yml')).toBe(true);
+  });
+
+  it('renders nf-live-blockowner.yml merged with compose/nf-live.yml', () => {
+    expect(ci).toMatch(
+      /-f compose\/nf-live\.yml -f compose\/nf-live-blockowner\.yml config --quiet/,
+    );
+  });
+
   it('gives every skipped compose file a merged render (or is a named pre-existing gap)', () => {
     const unmerged = [...skipped]
       .filter((f) => f !== '' && !KNOWN_UNMERGED.includes(f))
