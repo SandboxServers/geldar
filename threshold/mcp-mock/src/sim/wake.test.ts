@@ -296,11 +296,26 @@ describe('evaluateWake', () => {
       expect(d.suppressed.map((s) => s.reason)).toEqual(['human_chat_rate']);
     });
 
-    it('26: a person line with no earlier human wake wakes at once', () => {
+    it('26: a person line with no earlier human wake is held by min_spacing, and rechecks when spacing ends', () => {
       const d = run([human(7)], { lastHumanChatWakeMs: null, lastWakeMs: 99_000, nowMs: 100_000 });
       expect(d.wake).toBeNull();
       expect(d.suppressed.map((s) => s.reason)).toEqual(['min_spacing']);
+      expect(d.recheckAtMs).toBe(99_000 + 20_000);
       expect(run([human(7)], { lastHumanChatWakeMs: null }).wake?.reason).toBe('human_chat_nearby');
+    });
+
+    it('27: a min_spacing hold rechecks at the earlier of the window end and the spacing end', () => {
+      // The person line is held by the window (ends 101 000). The addressed line passes the window
+      // but is held by min_spacing (ends 119 000). The earlier of the two, 101 000, is the recheck.
+      const addressed = ev({ seq: 9, kind: 'speech', addressed: true });
+      const d = run([human(8), addressed], {
+        lastHumanChatWakeMs: 91_000,
+        lastWakeMs: 99_000,
+        nowMs: 100_000,
+      });
+      expect(d.wake).toBeNull();
+      expect(d.suppressed.map((s) => s.reason).sort()).toEqual(['human_chat_rate', 'min_spacing']);
+      expect(d.recheckAtMs).toBe(91_000 + WINDOW);
     });
   });
 });

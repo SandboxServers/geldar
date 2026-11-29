@@ -177,7 +177,12 @@ export function lifeIdFor(playerId: string): string {
   return playerId.replaceAll('-', '_');
 }
 
-/** Whether a player is an agent: its name derives to an `ag_` life id. Anyone else is a person. */
+/**
+ * Whether a player is an agent: its name derives to an `ag_` life id. Anyone else is a person.
+ * Case-sensitive: `LIFE_ID` takes lowercase only, so `AG-Jason-01` is a person. Known gap (0483):
+ * a human account named like an ag_ id (for example `ag_bob_12`) is treated as an agent, so its
+ * unaddressed lines do not wake a Mind. Nothing in this code prevents that name.
+ */
 export function isAgentPlayer(playerId: string): boolean {
   return LIFE_ID.test(lifeIdFor(playerId));
 }

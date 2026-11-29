@@ -2,7 +2,7 @@
 
 - Status: Proposed (for owner review)
 - Date: 2026-11-29
-- Spec: section 5.3.2 (wake policy, speech classes), 1835 (proximity chat: a speech event reaches the Body only within `chat.radius`).
+- Spec: section 5.3.2 (wake policy, speech classes); proximity-chat range is the Paper plugin cut (decision 0198).
 - Related: 0480 (the Turbo rangers, whose Minds sat in `wait` for up to 240 s), 0482 (the same five Minds).
 
 ## Context
@@ -12,20 +12,22 @@ A Mind sleeps in `wait` (up to 240 s). A line from a person wakes it only when t
 ## Decision
 
 1. A line of speech from a person (a speaker whose name does not derive to an `ag_` life id) that is not addressed to the agent wakes the `wait` with the new reason `human_chat_nearby`. The speaker is classed by `isAgentPlayer` in `threshold/mcp/src/config.ts`, which reuses the `LIFE_ID` check and `lifeIdFor` mapping.
-2. The range test is the Body's delivery. The Body delivers a speech event only from inside proximity-chat range (spec 1835, `chat.radius`), so receiving the event IS the in-range test. This code adds no range constant and does not gate on `distance`.
+2. Range. On Paper, the plugin cut (decision 0198) delivers a speech event only from inside proximity-chat range, so on Paper receiving the event is the range test. On the NeoForge shard there is no proximity cut yet: proximity chat is a proposal (`docs/analysis/sheet/neoforge-chat-plan.md`), and the Body publishes every line it hears (`golem/src/voice/ears.ts`). So on NF a line from any person, anywhere, wakes every Mind with `human_chat_nearby`, subject to items 4 and 5. The owner has accepted that for NF (five rangers; he wants them to react to him). The name `human_chat_nearby` is therefore accurate only where range is enforced. This code adds no range constant and does not gate on `distance`.
 3. Chat from another agent keeps today's behaviour: it is overheard and never wakes.
-4. Rate limit: at most one `human_chat_nearby` wake per Mind per 10 s (`HUMAN_CHAT_WINDOW_MS`). Lines held by the limit stay in the event log, and the wait rechecks at the window's end, so they wake then rather than at the 240 s timeout. A burst coalesces into one wake.
-5. Addressed wakes are unchanged. The new reason is gated by the existing `directly_addressed` interest and by the intent's `wake_on` list.
+4. Rate limit: a human-chat wake starts a window of `HUMAN_CHAT_WINDOW_MS` (10 s) per Mind. Every wake, human or not, also sets `lastWakeMs`, and a human survivor is not exempt from `wake.min_spacing_seconds` (`threshold/mcp-mock/src/sim/wake.ts`). The effective cadence is therefore at most one wake per Mind per max(10 s window, min_spacing). The shipped shards set min_spacing to 30 s (`shards/nf-mind.yaml`, `colo-mind.yaml`, `phase0.yaml`). A held line stays in the event log and is delivered with the next result. The wait rechecks at the earlier of the two ends and wakes once both have passed, so a held line wakes at the later of the window end and the spacing end. A burst coalesces into one wake.
+5. Addressed wakes are unchanged. The new reason is gated by the existing `directly_addressed` interest and by the intent's `wake_on` list: a Mind whose interests lack `directly_addressed` never wakes on a person's line.
 6. `McpWakeReason` in `contract/schemas/mcp-common.schema.json` gains `human_chat_nearby`. The enum is PROVISIONAL, so this record is the decision it asks for. No prose is added for the agent: the agent sees the `wake_reason` value and the existing overheard digest line.
 7. Nothing in the wake, its text or its payload says the agent is watched, and nothing carries the speaker's account identity beyond the speaker name that the overheard path already carries.
 
 ## Why
 
-Overheard chat that never wakes is the reason replies were late. A 10 s limit keeps chat spam from spending tokens: one wake per window, and held lines are delivered at its end.
+Overheard chat that never wakes is the reason replies were late. The window keeps chat spam from spending tokens: at most one human-chat wake per window, and a line held by the window or by min_spacing is delivered with the next wake rather than waiting for the 240 s timeout.
 
 ## Consequences
 
+- Open: `isAgentPlayer` classes by name shape alone. Minecraft account names may contain underscores and lowercase letters, so a person whose account name is `ag_<name>_<nn>` is classed as an agent and their unaddressed lines do not wake the Mind (fail-quiet, not a grant of any power). Bot ingress does not prevent it on its own: Velocity admits only names in the life registry, which only agent bodies and the host helper write. The human path (the separate online-mode spectator proxy, 0137) has no such name check in this repo, and that path is an unbuilt known gap (0364). The check is case-sensitive. Not changed here; a later change should reserve the `ag_` shape for registered lives or check the registry.
+- Open: on NF, until proximity chat lands (`docs/analysis/sheet/neoforge-chat-plan.md`), every person's line in the shard wakes every Mind (item 2). This is the owner's accepted trade-off for the five rangers; revert or gate it per shard if that changes.
+- Known gap: the mock does not emit `human` on speech (`threshold/mcp-mock/src/player-sim.ts`) and does not pass `lastHumanChatWakeMs` (`threshold/mcp-mock/src/sim/wait.ts`), so mock scenarios never produce `human_chat_nearby`. The wake logic is covered by unit tests only. Not changed here.
 - Kit follow-up (scriptorium, separate repo, not changed here): the kit must accept `human_chat_nearby` as a valid `wake_reason` value wherever it validates or switches on the reason, and must treat it like any other wake, a reason to think now and not an error. A kit that rejects unknown reasons will fail on a wait result carrying it.
-- Any consumer that lists the wake reasons must add the value; the contract generator output is regenerated in this change.
-- Open: `isAgentPlayer` classes by name shape alone. Minecraft account names may contain underscores and lowercase letters, so a person whose account name is `ag_<name>_<nn>` is classed as an agent and their unaddressed lines do not wake the Mind (fail-quiet, not a grant of any power). Bot ingress does not prevent it on its own: Velocity admits only names in the life registry, which only agent bodies and the host helper write. The human path (the separate online-mode spectator proxy, 0137) has no such name check in this repo, and that path is an unbuilt known gap (0364). Not changed here; a later change should reserve the `ag_` shape for registered lives or check the registry.
+- Any consumer that lists the wake reasons must add the value; the contract generator output is regenerated in this change. The public list in `docs/reference/mcp-tools.md` is updated here.
 - The rate limit lives in per-process `WaitState`. A restart resets it, which at worst allows one extra wake.
