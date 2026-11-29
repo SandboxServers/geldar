@@ -65,6 +65,8 @@ TELEMETRY_OFF=0
 . "$(dirname "$0")/nf-extra-mods-lib.sh"
 # The rangers lane (geldar-mcp and the five players-host Bodies, NF_RANGERS=on only) lives in deploy/nf-rangers-lib.sh.
 . "$(dirname "$0")/nf-rangers-lib.sh"
+# The block-owner lane (the neoforge export and responder, NF_BLOCKOWNER=on only) lives in deploy/nf-blockowner-lib.sh.
+. "$(dirname "$0")/nf-blockowner-lib.sh"
 
 die() {
   echo "nf-deploy: error: $*" >&2
@@ -94,6 +96,7 @@ dc() {
     set -- -f "$OFF_FILE" "$@"
   fi
   if [ "$RANGERS" = 1 ]; then set -- -f "$RANGERS_FILE" "$@"; fi
+  if [ "$BLOCKOWNER" = 1 ]; then set -- -f "$BLOCKOWNER_FILE" "$@"; fi
   docker compose -p "$PROJECT" -f "$COMPOSE_FILE" "$@"
 }
 
@@ -438,6 +441,7 @@ gates() {
   check_extra_mods
   check_human_inputs
   check_rangers_inputs
+  check_blockowner_inputs
   check_operator
   check_telemetry_network
   check_service_uid

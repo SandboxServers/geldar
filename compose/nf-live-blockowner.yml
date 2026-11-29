@@ -1,0 +1,20 @@
+# Opt-in block-owner lane for the live NeoForge shard (project geldar-nf). It renders TOGETHER with compose/nf-live.yml and the
+# other overlays the live run uses (nf-live-telemetry.yml, nf-live-human.yml):
+#   docker compose -p geldar-nf -f compose/nf-live.yml -f compose/nf-live-blockowner.yml config --quiet
+# deploy/nf-deploy.sh adds it only with NF_BLOCKOWNER=on (deploy/nf-blockowner-lib.sh). It changes one service, neoforge, and only
+# its environment. Three values:
+#   GELDAR_NEOFORGE_EXPORT "true": turns on the WHOLE export, not only block ownership. server_tps, damage, death and sleep
+#     events go to the nf shard's own NATS. They are never shown to an agent.
+#   GELDAR_NEOFORGE_BLOCKOWNER "true": turns on the block-owner responder (decision 0481). It refuses to start unless the
+#     export is enabled (BlockOwnerConfig.java).
+#   GELDAR_SHARD "nf": the shard the export names (ExportConfig.java has no default).
+# Owner-approved 2026-11-28, together with the neoforge recreate that applies it. No other service, port, volume or secret is
+# added. The env values win over any file the mod might read (geldar_neoforge.properties).
+name: geldar-nf
+
+services:
+  neoforge:
+    environment:
+      GELDAR_NEOFORGE_EXPORT: "true"
+      GELDAR_SHARD: nf
+      GELDAR_NEOFORGE_BLOCKOWNER: "true"
