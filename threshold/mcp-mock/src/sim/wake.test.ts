@@ -317,5 +317,33 @@ describe('evaluateWake', () => {
       expect(d.suppressed.map((s) => s.reason).sort()).toEqual(['human_chat_rate', 'min_spacing']);
       expect(d.recheckAtMs).toBe(91_000 + WINDOW);
     });
+
+    it('28: a person line the running intent does not list in wake_on is suppressed, and wakes when it lists directly_addressed', () => {
+      const notListed = run([
+        ev({ seq: 1, kind: 'speech', addressed: false, human: true, wakeOn: ['goal_completed'] }),
+      ]);
+      expect(notListed.wake).toBeNull();
+      expect(notListed.suppressed.map((s) => s.reason)).toEqual(['not_in_wake_on']);
+      const listed = run([
+        ev({
+          seq: 1,
+          kind: 'speech',
+          addressed: false,
+          human: true,
+          wakeOn: ['directly_addressed'],
+        }),
+      ]);
+      expect(listed.wake).toEqual({ reason: 'human_chat_nearby', seqs: [1] });
+    });
+
+    it('29: a person line and a damage event in one tick wake with unexpected_damage, which outranks human_chat_nearby', () => {
+      const d = run([human(1), ev({ seq: 2, kind: 'damage' })]);
+      expect(d.wake).toEqual({ reason: 'unexpected_damage', seqs: [2, 1] });
+    });
+
+    it('30: a person line and an addressed line in one tick wake with directly_addressed', () => {
+      const d = run([human(1), ev({ seq: 2, kind: 'speech', addressed: true })]);
+      expect(d.wake).toEqual({ reason: 'directly_addressed', seqs: [2, 1] });
+    });
   });
 });
