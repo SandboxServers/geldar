@@ -10,6 +10,7 @@ import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.neoforge.event.level.BlockEvent;
 import net.neoforged.neoforge.event.level.block.BreakBlockEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
 /**
  * Feeds the owner record from two NeoForge events: a block placed ({@code EntityPlaceEvent}, which also carries
@@ -38,6 +39,11 @@ public final class BlockOwnerListeners {
             BlockPos at = event.getPos();
             handlers.observe(observed(false, event.getLevel(), at, name, event.getState(), event.isCanceled()));
         }));
+    }
+
+    /** Sends the queued {@code changed} events from the server tick, the only place the publisher is flushed. */
+    public static void installTick(BlockOwnerLifecycle lifecycle, ExportListeners.Bus bus, OperatorSink sink) {
+        bus.listen(ServerTickEvent.Post.class, guarded(sink, "blockowner tick", event -> lifecycle.tick()));
     }
 
     private static BlockOwnerHandlers.Observed observed(
