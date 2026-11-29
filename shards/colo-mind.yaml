@@ -88,35 +88,35 @@ sovereign:
     owner_calls_per_minute: 600
     failed_auth_per_minute: 30
   players:
-    - { player_id: ag-jason-01, life_id: ag_jason_01, name: Jason }
+    - { player_id: ag-jason-01, life_id: ag_jason_01, name: Jason, character_sheet: &standard_sheet { version: 1, attributes: { curiosity: 3, common_sense: 3, cleverness: 3, aggression: 3 }, alignment: { law: 3, good: 3 }, op_modes: { explorer: 3, farmer: 3, miner: 3, builder: 3, crafter: 3, warrior: 3, nitwit: 3 } } }
     - { player_id: ag-clara-01, life_id: ag_clara_01, name: Clara }
-    - { player_id: ag-kimberly-01, life_id: ag_kimberly_01, name: Kimberly }
-    - { player_id: ag-tommy-01, life_id: ag_tommy_01, name: Tommy }
-    - { player_id: ag-zack-01, life_id: ag_zack_01, name: Zack }
-    - { player_id: ag-billy-01, life_id: ag_billy_01, name: Billy }
-    - { player_id: ag-trini-01, life_id: ag_trini_01, name: Trini }
-    - { player_id: ag-picard-01, life_id: ag_picard_01, name: Picard }
-    - { player_id: ag-riker-01, life_id: ag_riker_01, name: Riker }
-    - { player_id: ag-data-01, life_id: ag_data_01, name: Data }
-    - { player_id: ag-troi-01, life_id: ag_troi_01, name: Troi }
-    - { player_id: ag-laforge-01, life_id: ag_laforge_01, name: LaForge }
-    - { player_id: ag-worf-01, life_id: ag_worf_01, name: Worf }
-    - { player_id: ag-bcrusher-01, life_id: ag_bcrusher_01, name: BCrusher }
-    - { player_id: ag-wcrusher-01, life_id: ag_wcrusher_01, name: WCrusher }
-    - { player_id: ag-lewis-01, life_id: ag_lewis_01, name: Lewis }
-    - { player_id: ag-clark-01, life_id: ag_clark_01, name: Clark }
-    - { player_id: ag-chapman-01, life_id: ag_chapman_01, name: Chapman }
-    - { player_id: ag-macdonald-01, life_id: ag_macdonald_01, name: MacDonald }
-    - { player_id: ag-leonardo-01, life_id: ag_leonardo_01, name: Leonardo }
+    - { player_id: ag-kimberly-01, life_id: ag_kimberly_01, name: Kimberly, character_sheet: *standard_sheet }
+    - { player_id: ag-tommy-01, life_id: ag_tommy_01, name: Tommy, character_sheet: *standard_sheet }
+    - { player_id: ag-zack-01, life_id: ag_zack_01, name: Zack, character_sheet: *standard_sheet }
+    - { player_id: ag-billy-01, life_id: ag_billy_01, name: Billy, character_sheet: *standard_sheet }
+    - { player_id: ag-trini-01, life_id: ag_trini_01, name: Trini, character_sheet: *standard_sheet }
+    - { player_id: ag-picard-01, life_id: ag_picard_01, name: Picard, character_sheet: *standard_sheet }
+    - { player_id: ag-riker-01, life_id: ag_riker_01, name: Riker, character_sheet: *standard_sheet }
+    - { player_id: ag-data-01, life_id: ag_data_01, name: Data, character_sheet: *standard_sheet }
+    - { player_id: ag-troi-01, life_id: ag_troi_01, name: Troi, character_sheet: *standard_sheet }
+    - { player_id: ag-laforge-01, life_id: ag_laforge_01, name: LaForge, character_sheet: *standard_sheet }
+    - { player_id: ag-worf-01, life_id: ag_worf_01, name: Worf, character_sheet: *standard_sheet }
+    - { player_id: ag-bcrusher-01, life_id: ag_bcrusher_01, name: BCrusher, character_sheet: *standard_sheet }
+    - { player_id: ag-wcrusher-01, life_id: ag_wcrusher_01, name: WCrusher, character_sheet: *standard_sheet }
+    - { player_id: ag-lewis-01, life_id: ag_lewis_01, name: Lewis, character_sheet: *standard_sheet }
+    - { player_id: ag-clark-01, life_id: ag_clark_01, name: Clark, character_sheet: *standard_sheet }
+    - { player_id: ag-chapman-01, life_id: ag_chapman_01, name: Chapman, character_sheet: *standard_sheet }
+    - { player_id: ag-macdonald-01, life_id: ag_macdonald_01, name: MacDonald, character_sheet: *standard_sheet }
+    - { player_id: ag-leonardo-01, life_id: ag_leonardo_01, name: Leonardo, character_sheet: *standard_sheet }
     - { player_id: ag-kirk-01, life_id: ag_kirk_01, name: Kirk }
     - { player_id: ag-spock-01, life_id: ag_spock_01, name: Spock }
     - { player_id: ag-mccoy-01, life_id: ag_mccoy_01, name: McCoy }
     - { player_id: ag-scotty-01, life_id: ag_scotty_01, name: Scotty }
     - { player_id: ag-kira-01, life_id: ag_kira_01, name: Kira }
-    - { player_id: ag-zeoblue-01, life_id: ag_zeoblue_01, name: BlueZeoRanger }
-    - { player_id: ag-zeogreen-01, life_id: ag_zeogreen_01, name: GreenZeoRanger }
-    - { player_id: ag-zeopink-01, life_id: ag_zeopink_01, name: PinkZeoRanger }
-    - { player_id: ag-zeoyellow-01, life_id: ag_zeoyellow_01, name: YellowZeoRanger }
+    - { player_id: ag-zeoblue-01, life_id: ag_zeoblue_01, name: BlueZeoRanger, character_sheet: *standard_sheet }
+    - { player_id: ag-zeogreen-01, life_id: ag_zeogreen_01, name: GreenZeoRanger, character_sheet: *standard_sheet }
+    - { player_id: ag-zeopink-01, life_id: ag_zeopink_01, name: PinkZeoRanger, character_sheet: *standard_sheet }
+    - { player_id: ag-zeoyellow-01, life_id: ag_zeoyellow_01, name: YellowZeoRanger, character_sheet: *standard_sheet }
     - { player_id: ag-sacagawea-01, life_id: ag_sacagawea_01, name: Sacagawea }
     - { player_id: ag-earhart-01, life_id: ag_earhart_01, name: Amelia }
     - { player_id: ag-shackle-01, life_id: ag_shackle_01, name: Shackleton }
@@ -251,8 +251,9 @@ embedding:
   dims: 768
   on_cpu: true                   # num_gpu 0, so it does not compete for the 24 GB card
 
-# Character block (AN-07, CHAR-BLOCK). mode sheet: each life's sheet is adopted from the database, or the standard
-# sheet when it has none; no sheet values live in this file. rolls and proficiency are on.
+# Character block (AN-07, CHAR-BLOCK). mode sheet: the 23 adopted lives carry the standard sheet inline (character_sheet on
+# their sovereign.players entry; the first defines the YAML anchor, the rest alias it). The other lives are not adopted.
+# rolls and proficiency are on.
 # See docs/analysis/harness/worknotes/CHAR-BLOCK.md.
 character:
   mode: sheet                    # off | sheet
