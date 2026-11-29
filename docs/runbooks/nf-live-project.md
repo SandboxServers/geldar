@@ -64,7 +64,7 @@ autonomous Paper at a 14 GiB cap. Re-measure before the first start.
 
 Other tenants (as the lead gave them): autonomous Paper 14 GiB, scratch-telemetry Paper 15 GiB, nf scratch Paper 3 GiB.
 Their other services are UNVERIFIED here. Paper-equivalent sum about 32 GiB plus this shard's 16.25 GiB leaves room in the
-100 GiB headline. Every service has memswap equal to memory (no swap), and a restart policy of unless-stopped (identity-seed: no).
+100 GiB headline. Every service has memswap equal to memory (no swap), and a restart policy of unless-stopped (identity-seed: no; nats: always, so the bus comes back after a host reboot).
 
 ## 3b. Player limits (pinned in compose/nf-live.yml; the running shard reaches these values at the node step)
 
