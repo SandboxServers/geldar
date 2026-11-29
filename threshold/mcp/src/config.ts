@@ -177,6 +177,11 @@ export function lifeIdFor(playerId: string): string {
   return playerId.replaceAll('-', '_');
 }
 
+/** Whether a player is an agent: its name derives to an `ag_` life id. Anyone else is a person. */
+export function isAgentPlayer(playerId: string): boolean {
+  return LIFE_ID.test(lifeIdFor(playerId));
+}
+
 /** Reads the shard file and the environment and builds the configuration. Throws on the first problem. */
 export async function loadMcpConfig(options: LoadOptions = {}): Promise<McpConfig> {
   const env = options.env ?? process.env;

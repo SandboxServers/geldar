@@ -1172,6 +1172,7 @@ export type McpWakeReason =
   | "new_agent_nearby"
   | "proposal"
   | "day_night"
+  | "human_chat_nearby"
   | "intent_run_too_long"
   | "timeout";
 
@@ -2043,6 +2044,7 @@ export interface WaitResult {
     | "new_agent_nearby"
     | "proposal"
     | "day_night"
+    | "human_chat_nearby"
     | "intent_run_too_long"
     | "timeout";
   dropped_events: number;

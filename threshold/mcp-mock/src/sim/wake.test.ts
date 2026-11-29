@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { evaluateWake, type WakeEvent, type WakeInput, type WakeReason } from './wake.ts';
+import {
+  evaluateWake,
+  HUMAN_CHAT_WINDOW_MS,
+  type WakeEvent,
+  type WakeInput,
+  type WakeReason,
+} from './wake.ts';
 
 const ALL = [
   'directly_addressed',
@@ -234,5 +240,67 @@ describe('evaluateWake', () => {
     expect(done.wake?.reason).toBe('goal_completed');
     const failed = run([ev({ kind: 'intent_finished', outcome: 'failed' })]);
     expect(failed.wake?.reason).toBe('precondition_failed');
+  });
+
+  describe('human chat (0483)', () => {
+    const human = (seq: number) => ev({ seq, kind: 'speech', addressed: false, human: true });
+    const WINDOW = HUMAN_CHAT_WINDOW_MS;
+
+    it('19: a line from a person in range wakes with human_chat_nearby', () => {
+      const d = run([human(1)]);
+      expect(d.wake).toEqual({ reason: 'human_chat_nearby', seqs: [1] });
+    });
+
+    it('20: the same unaddressed line from an agent does not wake', () => {
+      const d = run([ev({ kind: 'speech', addressed: false, human: false })]);
+      expect(d.wake).toBeNull();
+      expect(d.suppressed.map((s) => s.reason)).toEqual(['overheard_chatter']);
+    });
+
+    it('21: a person line needs the directly_addressed interest', () => {
+      const d = run([human(1)], { interests: ['damage'] });
+      expect(d.wake).toBeNull();
+      expect(d.suppressed.map((s) => s.reason)).toEqual(['not_in_interests']);
+    });
+
+    it('22: a second person line within 10 s does not wake and rechecks at the window end', () => {
+      const d = run([human(2)], { lastHumanChatWakeMs: 95_000, nowMs: 100_000 });
+      expect(d.wake).toBeNull();
+      expect(d.suppressed.map((s) => s.reason)).toEqual(['human_chat_rate']);
+      expect(d.recheckAtMs).toBe(95_000 + WINDOW);
+    });
+
+    it('23: a held line wakes at the window end, not at the timeout', () => {
+      const held = run([human(2)], { lastHumanChatWakeMs: 95_000, nowMs: 100_000 });
+      expect(held.wake).toBeNull();
+      const atEnd = run([human(2)], {
+        lastHumanChatWakeMs: 95_000,
+        nowMs: 95_000 + WINDOW,
+        alreadySuppressed: new Set([2]),
+      });
+      expect(atEnd.wake).toEqual({ reason: 'human_chat_nearby', seqs: [2] });
+    });
+
+    it('24: a burst inside the window coalesces into one wake at its end', () => {
+      const burst = [human(2), human(3), human(4)];
+      const d = run(burst, { lastHumanChatWakeMs: 95_000, nowMs: 95_000 + WINDOW });
+      expect(d.wake).toEqual({ reason: 'human_chat_nearby', seqs: [2, 3, 4] });
+    });
+
+    it('25: an addressed line still wakes inside the window, and the person line waits', () => {
+      const d = run([ev({ seq: 5, kind: 'speech', addressed: true }), human(6)], {
+        lastHumanChatWakeMs: 95_000,
+        nowMs: 100_000,
+      });
+      expect(d.wake).toEqual({ reason: 'directly_addressed', seqs: [5] });
+      expect(d.suppressed.map((s) => s.reason)).toEqual(['human_chat_rate']);
+    });
+
+    it('26: a person line with no earlier human wake wakes at once', () => {
+      const d = run([human(7)], { lastHumanChatWakeMs: null, lastWakeMs: 99_000, nowMs: 100_000 });
+      expect(d.wake).toBeNull();
+      expect(d.suppressed.map((s) => s.reason)).toEqual(['min_spacing']);
+      expect(run([human(7)], { lastHumanChatWakeMs: null }).wake?.reason).toBe('human_chat_nearby');
+    });
   });
 });

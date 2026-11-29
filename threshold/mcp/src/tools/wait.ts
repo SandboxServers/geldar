@@ -151,10 +151,18 @@ export interface WaitState {
   delivered: Map<string, number>;
   /** Per life, what the last `wait` of its session carried (decision 0221). */
   sent: Map<string, SentMark>;
+  /** Per life, when the last human-chat wake fired: the one-per-window limit (HUMAN_CHAT_WINDOW_MS). */
+  lastHumanChatWakeMs: Map<string, number>;
 }
 
 export function createWaitState(): WaitState {
-  return { open: new Map(), lastWakeMs: new Map(), delivered: new Map(), sent: new Map() };
+  return {
+    open: new Map(),
+    lastWakeMs: new Map(),
+    delivered: new Map(),
+    sent: new Map(),
+    lastHumanChatWakeMs: new Map(),
+  };
 }
 
 /** Records the newest sequence a life was given; the map keeps at most MAX_DELIVERED_LIVES lives. */
@@ -271,10 +279,13 @@ export async function wait(deps: WaitDeps, req: WaitRequest): Promise<WaitOutcom
         lastWakeMs: state.lastWakeMs.get(lifeId) ?? null,
         config: deps.config,
         alreadySuppressed: new Set(),
+        lastHumanChatWakeMs: state.lastHumanChatWakeMs.get(lifeId) ?? null,
       });
       if (decision.wake) {
         reason = decision.wake.reason;
         wakingSeqs = decision.wake.seqs;
+        // A peek changes no wake time (GX-08); only a real human-chat wake starts the window.
+        if (!peek && reason === 'human_chat_nearby') state.lastHumanChatWakeMs.set(lifeId, now);
         break;
       }
       if (now >= deadline) {

@@ -4321,6 +4321,7 @@ export const mcpToolSchemas: Record<
             "new_agent_nearby",
             "proposal",
             "day_night",
+            "human_chat_nearby",
             "intent_run_too_long",
             "timeout"
           ]
