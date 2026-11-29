@@ -4,6 +4,8 @@ import java.time.Instant;
 import java.util.function.Consumer;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.Event;
+import net.neoforged.bus.api.EventPriority;
+import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
@@ -25,10 +27,17 @@ public final class ExportListeners {
 
     /** The real NeoForge game bus. */
     public static Bus neoForgeBus() {
+        return neoForgeBus(NeoForge.EVENT_BUS);
+    }
+
+    /** A bus adapter over {@code eventBus}; {@link #neoForgeBus()} passes the game bus, tests pass their own. */
+    public static Bus neoForgeBus(IEventBus eventBus) {
         return new Bus() {
             @Override
             public <E extends Event> void listen(Class<E> type, Consumer<E> handler) {
-                NeoForge.EVENT_BUS.addListener(handler);
+                // The explicit type: NeoForge's type-inferring addListener(Consumer) cannot read the type of a
+                // lambda built by the generic guarded(), and throws NullPointerException during setup.
+                eventBus.addListener(EventPriority.NORMAL, false, type, handler);
             }
         };
     }
@@ -80,7 +89,7 @@ public final class ExportListeners {
             try {
                 handler.accept(event);
             } catch (RuntimeException e) {
-                sink.warn("geldar_neoforge " + name + " listener failed (" + e.getClass().getSimpleName() + ")");
+                sink.warn("geldar_neoforge " + name + " listener failed (" + e.getClass().getSimpleName() + ")", e);
             }
         };
     }

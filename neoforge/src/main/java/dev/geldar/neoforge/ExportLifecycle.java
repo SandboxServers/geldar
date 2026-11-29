@@ -62,7 +62,10 @@ public final class ExportLifecycle {
             publisher = factory.open(config, OperatorLogBridge.loggerFor(sink));
             sink.info("geldar_neoforge export enabled, shard " + config.shard());
         } catch (RuntimeException e) {
-            sink.warn("geldar_neoforge export could not start (" + e.getClass().getSimpleName() + "); the server runs without it");
+            sink.warn(
+                    "geldar_neoforge export could not start (" + e.getClass().getSimpleName()
+                            + "); the server runs without it",
+                    e);
         }
     }
 
