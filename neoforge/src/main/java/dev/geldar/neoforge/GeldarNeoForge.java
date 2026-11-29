@@ -27,6 +27,16 @@ public final class GeldarNeoForge {
         public void warn(String message) {
             LOGGER.warn(message);
         }
+
+        /**
+         * Logs the stack trace only. A cause's own message text can echo input (a URL, a path), so it is not logged.
+         */
+        @Override
+        public void warn(String message, Throwable cause) {
+            Throwable trace = new Throwable();
+            trace.setStackTrace(cause.getStackTrace());
+            LOGGER.warn(message, trace);
+        }
     };
     private static volatile ExportLifecycle export;
     private static volatile MaintenanceLifecycle maintenance;
@@ -50,7 +60,7 @@ public final class GeldarNeoForge {
             startMaintenance(config, event);
             startBlockOwner(config);
         } catch (RuntimeException e) {
-            SINK.warn("geldar_neoforge export disabled: setup failed (" + e.getClass().getSimpleName() + ")");
+            SINK.warn("geldar_neoforge export disabled: setup failed (" + e.getClass().getSimpleName() + ")", e);
         }
     }
 
@@ -71,7 +81,7 @@ public final class GeldarNeoForge {
                 BlockOwnerListeners.installTick(lifecycle, ExportListeners.neoForgeBus(), SINK);
             }
         } catch (RuntimeException e) {
-            SINK.warn("geldar_neoforge block owner disabled: setup failed (" + e.getClass().getSimpleName() + ")");
+            SINK.warn("geldar_neoforge block owner disabled: setup failed (" + e.getClass().getSimpleName() + ")", e);
         }
     }
 
@@ -87,7 +97,7 @@ public final class GeldarNeoForge {
             maintenance = lifecycle;
         } catch (RuntimeException e) {
             SINK.warn("geldar_neoforge maintenance notices disabled: setup failed (" + e.getClass().getSimpleName()
-                    + ")");
+                    + ")", e);
         }
     }
 
