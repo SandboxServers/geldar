@@ -126,6 +126,14 @@ describe('compose/colo.yml: the Body service (C1-03)', () => {
   });
 });
 
+// The NATS bus must come back after a scheduled host reboot: on 2026-11-29 both NATS containers stayed exited after a
+// reboot under unless-stopped, and the whole bus was down for 2.5 hours (owner decision of that date).
+describe('compose/colo.yml: the NATS service restarts always (survive host reboots)', () => {
+  it('sets restart: always on the nats service', () => {
+    expect(colo.services.nats?.restart).toBe('always');
+  });
+});
+
 // Every colo service, not only the Body and the Mind: the per-service budget (the default of each variable), no swap,
 // the pids limit in both forms (compose needs deploy.resources.limits.pids beside pids_limit), and log rotation.
 const SHARED_CAPS: Record<string, [string, string, string, number]> = {

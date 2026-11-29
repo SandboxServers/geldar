@@ -92,7 +92,7 @@ services:
       timeout: 5s
       retries: 10
       start_period: 5s
-    restart: unless-stopped
+    restart: always
 
   postgres:
     # Budget: 1 CPU, 2048m, 256 pids (the colo Postgres budget). Its own database for this shard only.

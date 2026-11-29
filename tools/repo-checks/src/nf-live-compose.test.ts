@@ -33,6 +33,8 @@ const SECRET_FILES = [
 ];
 /** The service that is a one-shot; every other service must restart unless-stopped. */
 const ONE_SHOT = 'identity-seed';
+/** The NATS bus restarts always: a host reboot left it exited under unless-stopped (owner decision 2026-11-29). */
+const NATS = 'nats';
 
 interface Port {
   host_ip?: string;
@@ -154,10 +156,16 @@ describe.skipIf(!DOCKER)('nf-live compose: project and services', () => {
     }
   });
 
-  it('restarts every long-running service unless-stopped and the one-shot never', () => {
+  it('restarts every long-running service unless-stopped, NATS always, and the one-shot never', () => {
     for (const [name, svc] of services()) {
-      expect(svc.restart, name).toBe(name === ONE_SHOT ? 'no' : 'unless-stopped');
+      expect(svc.restart, name).toBe(
+        name === ONE_SHOT ? 'no' : name === NATS ? 'always' : 'unless-stopped',
+      );
     }
+  });
+
+  it('restarts the NATS bus always, so a scheduled host reboot brings it back', () => {
+    expect(Object.fromEntries(services())[NATS]?.restart).toBe('always');
   });
 
   it('labels every service geldar.project=geldar-nf and rotates its logs', () => {

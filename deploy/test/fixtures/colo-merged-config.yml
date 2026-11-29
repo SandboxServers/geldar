@@ -331,7 +331,7 @@ services:
     networks:
       colo: null
     pids_limit: 256
-    restart: unless-stopped
+    restart: always
     secrets:
       - source: nats-auth.conf
         target: /etc/nats/nats-auth.conf
