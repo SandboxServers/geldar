@@ -286,4 +286,4 @@ Name records `NNNN-short-slug.md`, numbered in order. Sessions working in parall
 | [0480](0480-nf-rangers.md) | The Turbo rangers run as players-host Bodies and geldar-mcp on geldar-nf, behind an opt-in overlay | Accepted (operator brief 2026-11-28); presence.start is open (G2) |
 | [0481](0481-nf-block-owner-responder.md) | The NeoForge shard answers the block-owner query from its own record: agent names only, `human` for everyone else, off by default | Proposed (2026-11-28) |
 | [0482](0482-owner-override-principles-1-and-2-for-turbo-minds-memory.md) | Owner override of Principles 1 and 2 for the five Turbo Minds' memory on the NeoForge shard only; the owner may revert at any time | Accepted (owner, 2026-11-29) |
-| [0483](0483-human-chat-wake.md) | A person's unaddressed line within hearing range wakes a waiting Mind with `human_chat_nearby`, at most once per 10 s per Mind | Proposed (2026-11-29) |
+| [0483](0483-human-chat-wake.md) | A person's unaddressed line within hearing range wakes a waiting Mind with `human_chat_nearby`, at most once per 10 s per Mind | Accepted (2026-11-29) |

@@ -38,6 +38,19 @@ describe('isAgentPlayer', () => {
     expect(names.knows('jason')).toBe(false);
   });
 
+  it('a name noted again is refreshed, so the true oldest is evicted (0483)', () => {
+    // 255 names, not 256: at the cap a re-note evicts and re-adds the same name, which hides a missing refresh.
+    const names = new AgentDisplayNames();
+    for (let i = 0; i < 255; i++) names.note(`ag_p${i}x_01`);
+    names.note('ag_p0x_01');
+    names.note('ag_p255x_01');
+    names.note('ag_p256x_01');
+    expect(names.knows('p0x')).toBe(true);
+    expect(names.knows('p1x')).toBe(false);
+    expect(names.knows('p255x')).toBe(true);
+    expect(names.knows('p256x')).toBe(true);
+  });
+
   it('remembers at most 256 display names and drops the oldest', () => {
     const names = new AgentDisplayNames();
     for (let i = 0; i < 257; i++) names.note(`ag_p${i}x_01`);

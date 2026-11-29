@@ -33,6 +33,12 @@ describe('speech handler: human (0483)', () => {
     expect(line?.from).toBe('Eve');
   });
 
+  it('the display name of an agent that has spoken is not a human line (0483 wiring)', () => {
+    mapMindEvent(speech('ag_turbored_01'), 5, ctx());
+    const [line] = mapMindEvent(speech('TurboRed'), 5, ctx()) as unknown as MappedSpeech[];
+    expect(line?.human).toBe(false);
+  });
+
   it('an agent player name is not a human line', () => {
     const [line] = mapMindEvent(speech('ag-jason-01'), 5, ctx()) as unknown as MappedSpeech[];
     expect(line?.human).toBe(false);
