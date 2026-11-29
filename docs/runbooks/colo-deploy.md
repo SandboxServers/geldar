@@ -221,6 +221,38 @@ nats are not refreshed), so a repo change to `compose/colo.yml` reaches the runn
   render proof has passed. Paper limits and restarts need owner approval.
 - Nothing in this runbook applies a compose change. The reconcile card is prescriptive: it changes nothing on the node by itself.
 
+## Instinct connection key for the Colo MCP
+
+The opt-in overlay `compose/opt-in/colo-mcp-instinct.yml` mounts the key file `compose/secrets/mcp-instinct-key.txt` into
+`geldar-mcp` and sets `GELDAR_MCP_INSTINCT_KEY_FILE` to the mounted path. It is off until the node selects it. The overlay
+header says the same: the file must exist before the overlay is selected. A missing file stops the compose call, and an unusable
+file stops the MCP start-up. Nothing in the repo holds the key value.
+
+1. **Create the file without printing it.** Run in the extract that holds `compose/`, from a shell whose history is off:
+
+   ```sh
+   umask 077
+   head -c 48 /dev/urandom | base64 -w 0 > compose/secrets/mcp-instinct-key.txt
+   chmod 0600 compose/secrets/mcp-instinct-key.txt
+   ```
+
+   The output is 64 characters from `A-Z a-z 0-9 + /`, which is printable ASCII and at least 32 characters. Never `cat`, `echo`
+   or print the file. Check its size only, with `wc -c < compose/secrets/mcp-instinct-key.txt`, which must print `64`. Match the
+   owner and group of the other files in `compose/secrets` (`ls -ln`, which shows IDs and never contents).
+2. **Give the same value to the kit client on the Mind host.** The Mind's kit client must send the identical key. Copy the value
+   from the node file by the method that host's kit client is set up with. Do not paste it into a worknote, a chat or a log.
+3. **Select the overlay.** Add `compose/opt-in/colo-mcp-instinct.yml` to `GELDAR_COLO_EXTRA_OVERLAY` in the node env file. Keep
+   any entry already there, separated by a colon (`a.yml:b.yml`). The colon form needs the deploy scripts that read
+   `compose_call`; see the note in [COLO-COMPOSE-RECONCILE](../analysis/harness/worknotes/COLO-COMPOSE-RECONCILE.md).
+4. **Recreate only `geldar-mcp`.** Run the compose call that `deploy/common.sh` builds from the new value, followed by
+   `up -d --no-deps --force-recreate geldar-mcp`. No other service is recreated. Then check that `geldar-mcp` is running and
+   not restarting. A restart loop means the file is unusable: correct or recreate the file (step 1), then recreate `geldar-mcp` again, or roll back.
+
+Rollback: remove `compose/opt-in/colo-mcp-instinct.yml` from `GELDAR_COLO_EXTRA_OVERLAY` (keep the other entries), then recreate
+`geldar-mcp` as in step 4. The key file can stay: without the overlay nothing mounts it. A CD deploy recreates services with its
+own compose call, so a hand-selected overlay does not survive it (the same is true of the overlays in the Sheet state section
+above). After any CD deploy, check `geldar-mcp` again.
+
 ## Rollback
 
 Two ways, and the first is the usual one:
