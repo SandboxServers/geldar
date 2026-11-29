@@ -222,93 +222,152 @@ Rollback (S2): the live jar was not touched. Point the shell back at it, with it
 `export NF_MOD_JAR_HOST="<live jar path>"` and `export NF_MOD_SHA256="$(sha256sum "<live jar path>" | cut -d' ' -f1)"`
 (its first 8 characters must match step 2). Then remove the new jar only if the owner asks: `rm "$NEW_JAR"`.
 
-## S3. The flag: `blockowner.enabled=true`
+## S3. The flag: `NF_BLOCKOWNER=on` (no file is edited)
 
-The mod reads `config/geldar_neoforge.properties` (`ExportConfig.FILE_NAME`), and the block-owner flag
-`blockowner.enabled` is read from the same file, or from env `GELDAR_NEOFORGE_BLOCKOWNER` (which wins). The file is in the
-`neoforge-data` volume, which the neoforge container mounts at `/data`. Least invasive choice: edit the properties file in
-the volume, with a backup. Reason: an env override needs a compose change to pass a new variable into the service, which
-is a change to the file, not a shell value; the file edit needs no new variable and nothing is recreated for it. The
-restart in S4 loads it. The export must already be on (`export.enabled=true`); if it is not, stop.
+The block-owner lane is a compose overlay. `deploy/nf-deploy.sh` reads the shell value `NF_BLOCKOWNER`
+(`deploy/nf-blockowner-lib.sh`): `on` adds `compose/nf-live-blockowner.yml`; unset or `off` adds nothing; any other value
+refuses. The overlay sets three environment values on the neoforge service only: `GELDAR_NEOFORGE_EXPORT=true`,
+`GELDAR_SHARD=nf` and `GELDAR_NEOFORGE_BLOCKOWNER=true`.
 
-The volume's mountpoint on the host is UNVERIFIED for this node. Find it without printing contents:
+S3 writes nothing on the node. The mod's `geldar_neoforge.properties` is not used: the file does not exist on the node, and
+`/data/config` is mode 700 owned by the container's user, so the ops account cannot write it. The env values are the
+configuration.
 
-```sh
-docker inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}' <nf neoforge container>
-```
+**Owner approval (2026-11-28).** The overlay turns on the whole export (server_tps, damage, death and sleep events go to the
+nf shard's NATS), not only the responder. `BlockOwnerConfig` refuses to start the responder unless the export is on, so the
+two go together. The approval covers this restart (S4) only.
 
-Then, with `<mount>` the path that printed:
+Preconditions:
 
-```sh
-F="<mount>/config/geldar_neoforge.properties"
-test -s "$F" && stat -c '%a %U:%G %n' "$F"
-grep -c '^blockowner.enabled=' "$F"          # expected 0 before the edit
-grep -c '^export.enabled=true' "$F"          # expected 1; if 0, stop
-cp -p "$F" "$F.bak-$(date -u +%Y%m%dT%H%M%SZ)"
-```
+- `ROOT` is the checkout the ops account runs `deploy/nf-deploy.sh` from, on the merge commit that contains
+  `compose/nf-live-blockowner.yml` and `deploy/nf-blockowner-lib.sh`.
+- The S0 `config_files` label lists `nf-live.yml`, `nf-live-telemetry.yml` and `nf-live-human.yml` and nothing else. Any
+  other overlay (for example `nf-live-rangers.yml` or a `nf-live-mod-*.yml`): stop and tell geldar-69; this runbook names
+  only the four files.
 
-If the file is owned by root (the usual case for a volume written by the container), the edit needs the same way root
-access as the volume was written with; that is UNVERIFIED here, so ask geldar-69 before you write. Then set the key once:
-
-```sh
-grep -q '^blockowner.enabled=' "$F" && sed -i 's/^blockowner\.enabled=.*/blockowner.enabled=true/' "$F" || printf '%s\n' 'blockowner.enabled=true' >> "$F"
-grep -n '^blockowner.enabled=' "$F"          # expected: blockowner.enabled=true
-```
-
-Expected: one line, `blockowner.enabled=true`; the export line unchanged; the `.bak` exists.
-
-Rollback (S3): `cp -p "$F.bak-<timestamp>" "$F"`, then `grep -n '^blockowner.enabled=' "$F"` shows no `true`. The file takes effect only at the next neoforge start.
-
-## S4. Restart the neoforge service only (needs the owner's approval for the window)
-
-This drops any human online and disconnects the five Bodies. The Bodies reconnect on their own (`restart: unless-stopped`).
-
-The neoforge config hash changes when the jar pin (`NF_MOD_SHA256`) or the env changes. The expected new hash is the one
-`docker compose` computes **after** the pin change:
+Read-only render check. The exports are the live run's, derived as in [nf-rangers.md](nf-rangers.md) N0 (continued,
+"Where the shell values come from"): `NF_TELEMETRY=on` (telemetry listed); `NF_HUMAN=on` with `NF_HUMAN_BIND` and
+`NF_HUMAN_PORT` from its first command (human listed); `NF_EXTRA_MODS` unset. Plus the block-owner flag and the new jar:
 
 ```sh
-docker compose -p geldar-nf <every -f file from the S0 config_files label, in that order> config --hash neoforge
+cd "$ROOT"
+export NF_BLOCKOWNER=on NF_TELEMETRY=on NF_HUMAN=on NF_HUMAN_BIND=<from N0> NF_HUMAN_PORT=<from N0>
+export NF_SECRETS_DIR=<node secrets-nf directory> NF_SERVICE_UID=1001
+export NF_MOD_JAR_HOST="$NEW_JAR"            # S2 step 4
+export NF_MOD_SHA256=<new pin, S2 step 4>    # 64 lowercase hex
+F_BASE="$ROOT/compose/nf-live.yml"; F_BO="$ROOT/compose/nf-live-blockowner.yml"
+F_TEL="$ROOT/compose/nf-live-telemetry.yml"; F_HUM="$ROOT/compose/nf-live-human.yml"
+# the -f order that deploy/nf-deploy.sh dc() builds: compose, block-owner, telemetry, human
+docker compose -p geldar-nf -f "$F_BASE" -f "$F_BO" -f "$F_TEL" -f "$F_HUM" config --quiet && echo 'render ok'
+docker compose -p geldar-nf -f "$F_BASE" -f "$F_BO" -f "$F_TEL" -f "$F_HUM" config --hash neoforge   # the render hash H: record it
+docker compose -p geldar-nf -f "$F_BASE" -f "$F_BO" -f "$F_TEL" -f "$F_HUM" config --hash="*" > "$STAGE/hash-with.txt"
+docker compose -p geldar-nf -f "$F_BASE" -f "$F_TEL" -f "$F_HUM" config --hash="*" > "$STAGE/hash-without.txt"
+diff "$STAGE/hash-without.txt" "$STAGE/hash-with.txt"
 ```
 
-Record the value before and after the change in the step log.
+Expected: `render ok`; the hash H (it differs from the live label prefix `e75fa1f0` because of the new env and the new pin:
+expected); the `diff` shows only the `neoforge` line. Any other service in the diff: stop and tell geldar-69. The `config`
+output is hashes only; never run `config` without `--quiet` or `--hash`, because it prints secret values.
 
-**Proof of the set of services before.** Record the ID and start time of every geldar-nf service:
+Rollback (S3): none on the node. S3 wrote nothing. Set `NF_BLOCKOWNER=off` or unset it for later commands, but the orphan
+check then refuses while the neoforge container still runs the overlay; the real rollback is S6.
+
+## S4. Restart the neoforge service only (owner-approved window)
+
+**owner-approved window (2026-11-28): drops any human online and the five Bodies until they reconnect.** Start this step
+only with geldar-69's go for the window. The Bodies reconnect on their own (`restart: unless-stopped`).
+
+The jar pin is an env value, so only a recreate applies it; a plain `docker restart` does not. `deploy/nf-deploy.sh` has no
+verb that recreates only neoforge (`refresh-secrets` recreates five services). So this step calls compose directly, with the
+same four files in the same order as the S3 render, in the shell of S3 (the same exports, `NF_BLOCKOWNER=on` included).
+Later plan or up runs must keep `NF_BLOCKOWNER=on`: with it off, `check_blockowner_orphan` refuses while the neoforge
+container still runs the overlay.
+
+**BEFORE**
+
+1. The live config hash, and the render hash H from S3:
+   ```sh
+   docker inspect -f '{{index .Config.Labels "com.docker.compose.config-hash"}}' <nf neoforge container>
+   ```
+   Record it (its prefix is `e75fa1f0`) and H in the step log.
+2. The ID and start time of every geldar-nf service:
+   ```sh
+   docker ps -a --filter label=com.docker.compose.project=geldar-nf --format '{{.ID}} {{.Names}}' | sort > "$STAGE/ids-before.txt"
+   docker ps -a --filter label=com.docker.compose.project=geldar-nf -q | xargs -r docker inspect -f '{{.Name}} {{.Id}} {{.State.StartedAt}}' | sort > "$STAGE/starts-before.txt"
+   ```
+3. Who is online, as counts only; no names go into the log:
+   ```sh
+   docker logs --since 1h <nf neoforge container> 2>&1 | grep -c 'joined the game'
+   docker logs --since 1h <nf neoforge container> 2>&1 | grep -c 'left the game'
+   docker logs --tail 400 <nf velocity container> 2>&1 | grep -ci 'admit'
+   for c in <ranger-yellow> <ranger-green> <ranger-blue> <ranger-red> <ranger-pink>; do docker logs --tail 400 "$c" 2>&1 | grep -i 'admit\|join\|connected' | tail -1; done
+   ```
+   Humans online is joined minus left over the window (a `list` count is better where the ops account has one). The
+   `joined the game` and `left the game` wording is the vanilla server's, and the admission wording is UNVERIFIED on the
+   node: copy one real line of each into the step log and match it before you rely on the counts. The restart drops every
+   human online.
+
+**RESTART**
 
 ```sh
-docker ps -a --filter label=com.docker.compose.project=geldar-nf --format '{{.ID}} {{.Names}}' | sort > "$STAGE/ids-before.txt"
-docker ps -a --filter label=com.docker.compose.project=geldar-nf -q | xargs -r docker inspect -f '{{.Name}} {{.Id}} {{.State.StartedAt}}' | sort > "$STAGE/starts-before.txt"
+docker compose -p geldar-nf -f "$F_BASE" -f "$F_BO" -f "$F_TEL" -f "$F_HUM" up -d --wait --wait-timeout 1200 --no-deps neoforge
 ```
 
-**The restart.** `deploy/nf-deploy.sh` has no verb that recreates only neoforge: `refresh-secrets` recreates nats, velocity,
-eventsink, velocity-human and neoforge (its `up -d --force-recreate --no-deps` lines). So this step uses compose directly,
-with the same `-f` files and the same shell env as S0:
+`--no-deps` keeps the other services as they are, and compose recreates neoforge only because its config hash changed. Do
+not add `--force-recreate`. Do not name any other service. The command returns when the container is healthy or after 20
+minutes. The health check has a 15 minute `start_period`, so the wait can take several minutes; that is normal.
 
-```sh
-docker compose -p geldar-nf <same -f files> up -d --wait --no-deps neoforge
-```
+**AFTER**
 
-`--no-deps` keeps the other services as they are; compose recreates neoforge only if its config hash changed. Do not add
-`--force-recreate`. Do not name any other service.
+4. Only neoforge changed. Compare the IDs and start times:
+   ```sh
+   docker ps -a --filter label=com.docker.compose.project=geldar-nf --format '{{.ID}} {{.Names}}' | sort > "$STAGE/ids-after.txt"
+   diff "$STAGE/ids-before.txt" "$STAGE/ids-after.txt"
+   docker ps -a --filter label=com.docker.compose.project=geldar-nf -q | xargs -r docker inspect -f '{{.Name}} {{.Id}} {{.State.StartedAt}}' | sort > "$STAGE/starts-after.txt"
+   diff "$STAGE/starts-before.txt" "$STAGE/starts-after.txt"
+   ```
+   Expected: only the neoforge line differs (its ID and start time). The IDs and start times of `velocity`, `velocity-human`,
+   `nats`, `eventsink`, `postgres`, `geldar-mcp` and the five rangers (`ranger-yellow`, `ranger-green`, `ranger-blue`,
+   `ranger-red`, `ranger-pink`) are unchanged. Any other difference: stop and tell geldar-69.
+5. Health. Poll until it prints `healthy`:
+   ```sh
+   docker inspect -f '{{.State.Health.Status}}' <nf neoforge container>
+   ```
+   `starting` for several minutes is expected under the 15 minute `start_period`. Not `healthy` 20 minutes after the restart
+   command: stop and go to S6.
+6. The new config hash equals H:
+   ```sh
+   docker inspect -f '{{index .Config.Labels "com.docker.compose.config-hash"}}' <nf neoforge container>
+   ```
+   Not H: stop and go to S6.
+7. The mod loaded the new jar, and the export and responder are on:
+   ```sh
+   docker logs --since 30m <nf neoforge container> 2>&1 | grep -E 'geldar_neoforge (loaded on the dedicated server|export enabled, shard nf|block owner on, shard nf)'
+   docker logs --since 30m <nf neoforge container> 2>&1 | grep -c 'neoforge-entrypoint:'
+   docker exec <nf neoforge container> sha256sum /data/mods/geldar-neoforge.jar | cut -c1-8
+   sha256sum "$NF_MOD_JAR_HOST" | cut -c1-8
+   ```
+   Expected: the three `geldar_neoforge` lines (`loaded on the dedicated server`, `export enabled, shard nf`,
+   `block owner on, shard nf`); the count of `neoforge-entrypoint:` lines is `0`. The entrypoint logs only refusals, and each
+   refusal line starts `neoforge-entrypoint:` and stops the start; a successful copy of the mod jar into `mods/` prints
+   nothing. So the proof of the copy is the last two lines: the same 8 characters, the new jar's. The `docker exec` runs
+   `sha256sum` only.
+8. The Bodies rejoin. For each of the five:
+   ```sh
+   docker logs --since 10m <ranger container> 2>&1 | grep -i 'admit\|join\|connected' | tail -3
+   ```
+   Expected: an admission line for each of the five within a few minutes (the wording as in BEFORE 3). A Body that does not
+   rejoin: tell geldar-69; do not restart the rangers from here. The humans reconnect on their own; record their count
+   again, as in BEFORE 3.
 
-**Proof that only neoforge changed.** Compare the IDs and start times:
+**Stop rules.** Any of these: stop and go to S6.
 
-```sh
-docker ps -a --filter label=com.docker.compose.project=geldar-nf --format '{{.ID}} {{.Names}}' | sort > "$STAGE/ids-after.txt"
-diff "$STAGE/ids-before.txt" "$STAGE/ids-after.txt"
-docker ps -a --filter label=com.docker.compose.project=geldar-nf -q | xargs -r docker inspect -f '{{.Name}} {{.Id}} {{.State.StartedAt}}' | sort > "$STAGE/starts-after.txt"
-diff "$STAGE/starts-before.txt" "$STAGE/starts-after.txt"
-```
+- The container is not `healthy` 20 minutes after the restart command.
+- The config hash is not H.
+- Any service other than neoforge has a changed ID or start time (tell geldar-69 first, then S6).
 
-Expected: only the neoforge line differs (its ID and start time). The IDs and start times of `velocity`, `velocity-human`,
-`nats`, `eventsink`, `postgres`, `geldar-mcp` and the five rangers (`ranger-yellow`, `ranger-green`, `ranger-blue`,
-`ranger-red`, `ranger-pink`) are unchanged. Any other difference: stop and tell geldar-69.
-
-Then check the Bodies rejoin: `docker logs --since 5m <ranger container> 2>&1 | grep -i 'admit\|join\|connected' | tail -3`
-(the admission wording is UNVERIFIED; copy the real line). Expected: each of the five shows an admission line within a
-few minutes. A Body that does not rejoin: tell geldar-69; do not restart the rangers from here.
-
-Rollback (S4): S6 below is the whole rollback. It restores the previous jar and pin, sets the flag off and restarts
-neoforge only with the same command.
+Rollback (S4): S6. It restores the previous jar and pin, sets the flag off and restarts neoforge only, with the same command
+and the same four files.
 
 ## S5. Read-only proof
 
