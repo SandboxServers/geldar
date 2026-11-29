@@ -27,6 +27,21 @@
 6. **Telemetry never reaches an agent.** The feature adds no chat line, no system line and no new event. The Bodies
    read only the two contract subjects.
 
+## Consequences
+
+- **The export goes on with the responder.** The overlay `compose/nf-live-blockowner.yml`, added by the shell value
+  `NF_BLOCKOWNER=on` (`deploy/nf-blockowner-lib.sh`), sets `GELDAR_NEOFORGE_EXPORT=true`, `GELDAR_SHARD=nf` and
+  `GELDAR_NEOFORGE_BLOCKOWNER=true` on the neoforge service. The owner approved the whole export, not only the responder,
+  with block-owner on, on 2026-11-28. Runbook: [nf-block-owner.md](../runbooks/nf-block-owner.md), "What turning the export on does".
+- **What is published.** `damage`, `death` and `sleep` as they happen, and `server_tps` every 400 ticks, on `geldar.nf.<type>`.
+  The stream is `GELDAR_EVENTS` (30 days); the nf eventsink writes every event to the nf Postgres `events` table, which
+  nothing prunes yet. A human's event is written with no `player` field: agent life ids are the only names.
+- **Nothing reaches an agent.** No chat, no system line and no MCP tool reads the events table (a grep of `threshold/`
+  found no SQL read of it; UNVERIFIED beyond that).
+- **Off again.** `NF_BLOCKOWNER` off or unset, then recreate neoforge with the three live overlay files
+  (`nf-live.yml`, `nf-live-telemetry.yml`, `nf-live-human.yml`). The export and the responder stop and the Bodies go back to
+  `unknown`. Stored events stay; how to purge them is not covered here.
+
 ## Known gaps (accepted for the first version)
 
 - **Event coverage.** The listeners cover two NeoForge events: `BlockEvent.EntityPlaceEvent` and `BreakBlockEvent`.

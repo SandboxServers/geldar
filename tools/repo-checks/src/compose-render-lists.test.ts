@@ -27,6 +27,16 @@ describe('ci.yml compose render list', () => {
     expect(ci).toMatch(/-f compose\/nf-live\.yml -f compose\/nf-live-human\.yml config --quiet/);
   });
 
+  it('names nf-live-blockowner.yml in the skip list', () => {
+    expect(skipped.has('nf-live-blockowner.yml')).toBe(true);
+  });
+
+  it('renders nf-live-blockowner.yml merged with compose/nf-live.yml', () => {
+    expect(ci).toMatch(
+      /-f compose\/nf-live\.yml -f compose\/nf-live-blockowner\.yml config --quiet/,
+    );
+  });
+
   it('gives every skipped compose file a merged render (or is a named pre-existing gap)', () => {
     const unmerged = [...skipped]
       .filter((f) => f !== '' && !KNOWN_UNMERGED.includes(f))
@@ -54,6 +64,17 @@ describe('geldar.ps1 check render list', () => {
   it('renders nf-live.yml merged with nf-live-human.yml under the geldar-nf project', () => {
     expect(PS1).toMatch(
       /docker compose -p geldar-nf -f \(Join-Path \$Root 'compose\/nf-live\.yml'\) -f \(Join-Path \$Root 'compose\/nf-live-human\.yml'\) config --quiet/,
+    );
+  });
+
+  it('names nf-live-blockowner.yml in the exclusion list', () => {
+    const exclusion = /Filter \*\.yml[^\n]*-notin @\(([^)]*)\)/.exec(PS1)?.[1] ?? '';
+    expect(exclusion).toContain("'nf-live-blockowner.yml'");
+  });
+
+  it('renders nf-live.yml merged with nf-live-blockowner.yml under the geldar-nf project', () => {
+    expect(PS1).toMatch(
+      /docker compose -p geldar-nf -f \(Join-Path \$Root 'compose\/nf-live\.yml'\) -f \(Join-Path \$Root 'compose\/nf-live-blockowner\.yml'\) config --quiet/,
     );
   });
 });
