@@ -213,5 +213,5 @@ describe.skipIf(!enabled)('record projection against the live stack', () => {
       await pool.end();
       await nc.drain();
     }
-  });
+  }, 30_000);
 });
