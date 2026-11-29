@@ -31,7 +31,8 @@ const STUB_SCRIPTS: Record<string, string> = {
     '#!/bin/sh',
     'echo "docker $*" >>"$STUB_LOG"',
     'case "$1" in',
-    '  ps) exit 0 ;;',
+    '  ps) case "$*" in *service=neoforge*) [ -z "$FAIL_PS" ] || exit 1; printf "%s\\n" "$NF_IDS" ;; esac; exit 0 ;;',
+    '  inspect) [ -z "$FAIL_INSPECT" ] || exit 1; printf "%s\\n" "$NF_ENV" ;;',
     '  compose) case "$*" in *" ps "*) printf "%s\\n" "$COMPOSE_PS" ;; esac; exit 0 ;;',
     'esac',
     'exit 0',
@@ -186,5 +187,83 @@ describe('nf-deploy.sh block-owner lane (NF_BLOCKOWNER)', () => {
     expect(res.status).not.toBe(0);
     expect(res.stderr).toMatch(/nf-live-blockowner\.yml is missing/);
     expect(calls(repo).some((l) => l.startsWith('docker compose -p'))).toBe(false);
+  });
+});
+
+// The orphan check: a neoforge container of the project that runs with GELDAR_NEOFORGE_BLOCKOWNER=true refuses a plan or up
+// with the flag off or unset, because the recreate would drop the overlay (the export goes off).
+const NF_ENV_LANE =
+  'PATH=/usr/bin\nGELDAR_NEOFORGE_EXPORT=true\nGELDAR_SHARD=nf\nGELDAR_NEOFORGE_BLOCKOWNER=true';
+const NF_ENV_PLAIN = 'PATH=/usr/bin\nGELDAR_NEOFORGE_EXPORT=true\nGELDAR_SHARD=nf';
+const NF_ID = 'a1b2c3d4e5f6';
+const isRun = (line: string) => / (up|config) /.test(line) && line.startsWith('docker compose -p');
+
+describe('nf-deploy.sh block-owner orphan check (NF_BLOCKOWNER off, neoforge running the overlay)', () => {
+  it.each([
+    ['off', 'off'],
+    ['unset', undefined],
+  ])('refuses plan with the overlay running and NF_BLOCKOWNER %s', (_label, value) => {
+    const repo = makeRepo();
+    const res = run(repo, {
+      env: { NF_BLOCKOWNER: value, NF_IDS: NF_ID, NF_ENV: NF_ENV_LANE },
+    });
+    expect(res.status).not.toBe(0);
+    expect(res.stderr).toMatch(/GELDAR_NEOFORGE_BLOCKOWNER=true/);
+    expect(res.stderr).toMatch(/NF_BLOCKOWNER=on/);
+    expect(calls(repo).some(isRun)).toBe(false);
+  });
+
+  it('refuses up with the overlay running and the flag off, before any compose up', () => {
+    const repo = makeRepo();
+    const res = run(repo, {
+      env: { NF_BLOCKOWNER: 'off', NF_IDS: NF_ID, NF_ENV: NF_ENV_LANE },
+      args: ['up', '--local'],
+    });
+    expect(res.status).not.toBe(0);
+    expect(res.stderr).toMatch(/GELDAR_NEOFORGE_BLOCKOWNER=true/);
+    expect(calls(repo).some((l) => / up -d /.test(l))).toBe(false);
+  });
+
+  it('allows the run with the flag on, and does not inspect the container (the check is off)', () => {
+    const repo = makeRepo();
+    const res = run(repo, { env: { NF_BLOCKOWNER: 'on', NF_IDS: NF_ID, NF_ENV: NF_ENV_LANE } });
+    expect(res.status, res.stderr).toBe(0);
+    expect(calls(repo).some((l) => l.startsWith('docker inspect'))).toBe(false);
+  });
+
+  it('allows the run with the flag off when the neoforge container lacks the overlay variable', () => {
+    const repo = makeRepo();
+    const res = run(repo, {
+      env: { NF_BLOCKOWNER: 'off', NF_IDS: NF_ID, NF_ENV: NF_ENV_PLAIN },
+    });
+    expect(res.status, res.stderr).toBe(0);
+    expect(calls(repo).some(isRun)).toBe(true);
+  });
+
+  it('allows the run with the flag off when no neoforge container exists', () => {
+    const repo = makeRepo();
+    const res = run(repo, { env: { NF_BLOCKOWNER: 'off', NF_IDS: '' } });
+    expect(res.status, res.stderr).toBe(0);
+    expect(calls(repo).some((l) => l.startsWith('docker inspect'))).toBe(false);
+  });
+
+  it('refuses when the container list fails (docker ps error), before any compose call', () => {
+    const repo = makeRepo();
+    const res = run(repo, {
+      env: { NF_BLOCKOWNER: 'off', NF_IDS: NF_ID, NF_ENV: NF_ENV_LANE, FAIL_PS: '1' },
+    });
+    expect(res.status).not.toBe(0);
+    expect(res.stderr).toMatch(/cannot list the geldar-nf containers \(block-owner check\)/);
+    expect(calls(repo).some(isRun)).toBe(false);
+  });
+
+  it('refuses when docker inspect fails on the neoforge container, before any compose call', () => {
+    const repo = makeRepo();
+    const res = run(repo, {
+      env: { NF_BLOCKOWNER: 'off', NF_IDS: NF_ID, NF_ENV: NF_ENV_LANE, FAIL_INSPECT: '1' },
+    });
+    expect(res.status).not.toBe(0);
+    expect(res.stderr).toMatch(new RegExp(`cannot inspect the neoforge container ${NF_ID}`));
+    expect(calls(repo).some(isRun)).toBe(false);
   });
 });

@@ -451,6 +451,7 @@ gates() {
   check_human_orphan
   check_rangers_port
   check_rangers_orphan
+  check_blockowner_orphan
   check_inputs
   check_resources
   check_config
