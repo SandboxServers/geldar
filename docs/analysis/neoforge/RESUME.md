@@ -6,7 +6,7 @@ State 2026-11-17. Read this, then [p0-body-model.md](p0-body-model.md).
 - Freeze lifted for own docs/analysis and own-area PRs. No node, VM or world changes by this session; node steps run by the main orchestrator or ops after the owner's explicit go.
 - P0 node runs (through run 8b, which passed) were on the Colo scratch stack, suffix nf, run by ops under geldar-93 (owner approved). A run stops at the first failure. The raw report goes to geldar-93; findings are written up here afterwards.
 - No decision numbers until the main orchestrator assigns a block.
-- P4 block-owner responder (2026-11-28): code P4-1 to P4-5 is on `phase1/nf-p4-*` (stacked; not merged). Decision [0481](../../decisions/0481-nf-block-owner-responder.md) is Proposed. Node steps (grants, jar, `blockowner.enabled`, neoforge-only restart) are in [docs/runbooks/nf-block-owner.md](../../runbooks/nf-block-owner.md), not run; they need the owner's approval for the window.
+- P4 block-owner responder (2026-11-28): code P4-1 to P4-5 is on `phase1/nf-p4-*` (stacked; not merged). Decision [0481](../../decisions/0481-nf-block-owner-responder.md) is Proposed. Node steps (grants, jar, `blockowner.enabled`, neoforge-only restart) are in [docs/runbooks/nf-block-owner.md](../../runbooks/nf-block-owner.md), not run; they need the owner's approval for the window. P4-7 adds the S5 proof, the S6 rollback, the export disclosure and the Order box to that runbook.
 - Progression defaults (2026-11-17, owner delegation): proposed in [progression-defaults.md](progression-defaults.md). The flagged record is [0385](../../decisions/0385-progression-flag-relaxes-principle-2-per-shard.md) (Proposed; the owner must accept it; not in force). P6 to P8 stay on hold until it is accepted.
 
 ## PRs

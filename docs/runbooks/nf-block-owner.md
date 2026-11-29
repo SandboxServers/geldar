@@ -23,8 +23,15 @@ name, password or secret value goes into the step log.
 
 ## Order
 
-S0 preflight (read only), S1 NATS grants in place (no restart), S2 jar placement, S3 the flag, S4 restart of the
-neoforge service only (the window), S5 read-only proof, S6 whole rollback.
+> **Order.** S0 preflight (done 2026-11-28), S1 NATS grants in place (no restart; owner approval first), S2 jar
+> placement, S3 the flag (`NF_BLOCKOWNER=on`, no file edited), S4 restart of the neoforge service only (the
+> owner-approved window), S5 read-only proof, S6 whole rollback, only if S4 or S5 fails or the owner says stop.
+>
+> **Stop rules (S4, the only restart).** The neoforge container is not `healthy` 20 minutes after the restart command;
+> the config hash is not H; any service other than neoforge has a changed ID or start time. Any of these: go to S6.
+>
+> **Keep the flag on.** Every later `plan` or `up` on this node keeps `NF_BLOCKOWNER=on`. With it off,
+> `check_blockowner_orphan` refuses while the neoforge container still runs the overlay. Only S6 turns it off.
 
 ## Rules for every step
 
@@ -369,29 +376,80 @@ minutes. The health check has a 15 minute `start_period`, so the wait can take s
 Rollback (S4): S6. It restores the previous jar and pin, sets the flag off and restarts neoforge only, with the same command
 and the same four files.
 
+## What turning the export on does
+
+The S3 overlay turns on the whole export, not only the responder (owner approval 2026-11-28). The facts below are from
+the code: [neoforge/README.md](../../neoforge/README.md), `ExportListeners.java`, `EventMapping.java`, `ExportHandlers.java`
+and `compose/nf-live.yml`.
+
+- **Events.** Four types, published on `geldar.nf.<type>` (`geldar.<shard>.<type>`, shard `nf`):
+  - `damage` (`LivingDamageEvent.Post`) and `death` (`LivingDeathEvent`, no drops, no respawn): written when they happen.
+  - `sleep` (`CanPlayerSleepEvent`): written only when `getProblem()` is `null`; a refused sleep writes nothing.
+  - `server_tps`: every 400 ticks (20 s at 20 TPS).
+  No chat is exported, and the mod has no name mask (README, "This mod exports no chat").
+- **Stream and storage.** The stream is the default `GELDAR_EVENTS` (`eventsink/src/config.ts`): 30 days (`max_age`) and a
+  2 GiB cap. The nf `eventsink` service consumes it and writes every event to the nf Postgres `events` table. Nothing
+  prunes that table yet (`eventsink/README.md`, "Retention of the Postgres `events` table": an open follow-up).
+- **Who is named.** Agent life ids only. The README's "Privacy: no human name leaves the shard" paragraph: `player` is
+  written only for an agent life id; a human's event is still written (positions, cause, dimension, time) with no
+  `player` field, so humans are counted and anonymous.
+- **Nothing reaches an agent.** The responder adds no chat line, no system line and no event; the Bodies read only the
+  two contract subjects (decision [0481](../decisions/0481-nf-block-owner-responder.md), item 6). Decisions 0058 (the
+  character knowledge boundary) and 0068 (nothing an agent can read may say that observers watch it) are the agent-text
+  rules; 0059 says `identity_mode: watched` lets humans observe and says nothing to the agents. No MCP tool reads the
+  events table: a grep of `threshold/` for SQL reads of `events` found none. That is a grep, not a proof.
+- **How to turn it off.** Set `NF_BLOCKOWNER` to `off` or unset, then recreate neoforge with the three live overlay files
+  (S6 step 3). The overlay is the only thing that sets the export and the responder, so both stop; the Bodies go back to
+  `unknown`. Stored events stay in the stream and the database; how to purge them is not covered here.
+
 ## S5. Read-only proof
 
-1. The Bodies: `docker logs --tail 400 <ranger container> 2>&1 | grep 'ownership_lookups' | tail -1` for each of the five.
-   Expected: `answered` above 0 and `unknown` falling from the S0 value (copy the lines; the format is UNVERIFIED).
-2. The `no responders` lines stop: `docker logs --since 10m <nf nats container> 2>&1 | grep -c 'no responders'` is `0`
-   after a few minutes (it was above 0 in S0).
-3. The neoforge log shows the block-owner lifecycle started, with no player name and no position:
-   `docker logs --since 15m <nf neoforge container> 2>&1 | grep -i 'blockowner' | tail -5`. Expected: a start line. Check
-   that it contains no name: it must not match a name in the list of human names you hold (step 4).
-4. The data file exists and grows only with agent or `human` records. Without printing any name:
+1. The Bodies' counters. Each Body logs one `ownership_lookups` JSON line per 60 s interval, and none when it was idle
+   (`golem/src/body/ownership-counters.ts`, lines 102 to 112):
+   `{"event":"ownership_lookups","interval_ms":60000,"total":{"lookups","cache_hits","queries","answered","truncated","unknown","errors","with_block",...},"interval":{...}}`.
+   Read the `total` object of the last line of each of the five:
    ```sh
-   F="<mount>/geldar/blockowner.log"      # the server directory is the neoforge-data /data volume (UNVERIFIED path on the node)
-   test -s "$F" && stat -c '%s bytes %n' "$F"
-   grep -c -F -f "$HUMAN_NAMES_FILE" "$F"        # expected 0; the file of human names lives outside the repo, in the ops account
-   grep -c '"owner":"human"' "$F"
+   for c in <ranger-yellow> <ranger-green> <ranger-blue> <ranger-red> <ranger-pink>; do docker logs --tail 400 "$c" 2>&1 | grep 'ownership_lookups' | tail -1 | grep -o '"total":{[^}]*}'; done
    ```
-   `$HUMAN_NAMES_FILE` is a file the owner's ops account holds, one name per line; never paste it, never print it. A
-   count above `0` from the first grep: stop, do not copy the file anywhere, and tell geldar-69.
-5. The subject: a request on `geldar.nf.blockowner.query` gets a reply. Use the NATS CLI check only if N1 step 11 already
-   does so (see S1 step 8); otherwise write `not run` in the step log and rely on items 1 and 2.
+   - BEFORE (S0 recorded): `total.answered` 0 and `total.unknown` about 731 to 743 on each, and rising.
+   - AFTER: `total.answered` above 0 on each of the five. `total.unknown` stops growing: take two lines one interval
+     (60 s) apart and compare. An unchanged `unknown` between them is the proof.
+2. The `no responders` lines stop. Read the Bodies' logs, not the NATS log (the NATS server never logs `no responders`):
+   ```sh
+   for c in <ranger-yellow> <ranger-green> <ranger-blue> <ranger-red> <ranger-pink>; do docker logs --since 5m "$c" 2>&1 | grep -c 'no responders'; done
+   ```
+   Expected: `0` on each, after a few minutes. Before S4 the lines read `block owner query ... failed ... no responders`
+   (the wording as S0 recorded it).
+3. The mod's lifecycle lines. Expected: `geldar_neoforge block owner on, shard nf` (`BlockOwnerLifecycle.java`, line 142).
+   ```sh
+   docker logs --since 30m <nf neoforge container> 2>&1 | grep 'geldar_neoforge block owner'
+   ```
+   Other lines the grep can show, and what each means: `geldar_neoforge block owner could not start (<ExceptionClass>...`
+   (`BlockOwnerLifecycle.java`, line 146: the responder is down; go to S6 if it is the only start line); `geldar_neoforge
+   block owner not started: export.enabled is not true` (`BlockOwnerConfig.java`, line 41: the overlay's export value did
+   not apply; stop); `geldar_neoforge block owner not started: <problem>` (`BlockOwnerConfig.java`, line 49); and, at a
+   stop only, `geldar_neoforge block owner stopped` (`BlockOwnerLifecycle.java`, line 170). The lines carry the shard token
+   and an exception class, never a name or a position.
+4. The data file. It is absent until the first record, so a `stat` error before any block is placed or broken is
+   expected. It grows only after an agent or a human places or breaks a block:
+   ```sh
+   docker exec <nf neoforge container> stat -c '%s bytes %n' /data/geldar/blockowner.log
+   ```
+   It must never hold a player name. Each line is `BlockOwnerLine` JSON with the owner in field `o`: an agent life id
+   (`^ag_[a-z][a-z0-9]{0,15}_[0-9]{2,}$`), the constant `human`, or `null` (a cleared cell). Count the lines that are none
+   of those, without printing any line:
+   ```sh
+   docker exec <nf neoforge container> grep -vcE '"o":(null|"human"|"ag_[a-z][a-z0-9]{0,15}_[0-9]{2,}")' /data/geldar/blockowner.log
+   ```
+   Expected: `0`. Any other count: stop, do not copy the file anywhere, and tell geldar-69. A `grep: not found` error
+   means the check did not run: stop; do not fall back to printing the file.
+5. The subject. A request on `geldar.nf.blockowner.query` gets a reply. The method is N1 step 12 in
+   [nf-rangers.md](nf-rangers.md) (a one-shot nats CLI client with the password file mounted read only; UNVERIFIED on the
+   node). Use it only if N1 step 12 was run on the node, with the request shape from `contract/`. Otherwise write
+   `not run: the Bodies' answered counter is the proof` in the step log.
 
-Expected end state: the Bodies' `ownership_lookups` show answers; no `no responders` lines; the data file holds agent and
-`human` records only.
+Expected end state: the Bodies' `total.answered` is above 0 and their `unknown` has stopped growing; no `no responders`
+lines; the data file holds agent and `human` owners only (the count in item 4 is `0`).
 
 Rollback: S6.
 
@@ -399,15 +457,35 @@ Rollback: S6.
 
 Use this if S4 or S5 fails, or the owner says stop.
 
-1. Restore the previous jar and its pin: `mv "$NF_MOD_JAR_HOST.bak" "$NF_MOD_JAR_HOST"`, and set `NF_MOD_SHA256` back to the
-   sha256 recorded in S2 step 2 (the previous value).
-2. Set the flag off: restore the S3 backup (`cp -p "$F.bak-<timestamp>" "$F"`) or set `blockowner.enabled=false`.
-3. Restart only the neoforge service, with the same command as S4 and the same `-f` files:
-   `docker compose -p geldar-nf <same -f files> up -d --wait --no-deps neoforge`.
-4. Prove the base again: the same `diff` of IDs and start times as S4 (only neoforge differs), the Bodies rejoin, and the
-   neoforge log no longer shows the block-owner lifecycle.
-5. The NATS grants stay. They are harmless without the responder: the mod's subscribe is simply unused. Removing them is
-   S1's rollback, done only if the owner asks.
+1. Restore the previous jar and its pin. The rollback jar is the one S0 recorded: the file `geldar-neoforge.jar` in the
+   `nf-stage-1c-20261117T204943Z` directory (its sha256 starts `03ed8dc6`; the full hash was recorded at S0). S2 never
+   overwrites it. Set the shell values back to it, and check the first 8 characters:
+   ```sh
+   export NF_MOD_JAR_HOST="<rollback jar path, from the S0 record>"
+   export NF_MOD_SHA256="<the full 64-character hash recorded at S0>"
+   sha256sum "$NF_MOD_JAR_HOST" | cut -c1-8      # expected 03ed8dc6
+   ```
+2. Set the flag off: `export NF_BLOCKOWNER=off` (or `unset NF_BLOCKOWNER`). Nothing is restored on the node: S3 wrote no
+   file, and the flag is an env value only. Do not edit any properties file.
+3. Recreate neoforge with the three live overlay files only: `compose/nf-live.yml`, `nf-live-telemetry.yml` and
+   `nf-live-human.yml`, not the block-owner file, so the export and the responder go off again. Use the same `NF_HUMAN`,
+   `NF_TELEMETRY` and `NF_EXTRA_MODS` exports as S3, and the same command form as S4:
+   ```sh
+   docker compose -p geldar-nf -f "$F_BASE" -f "$F_TEL" -f "$F_HUM" up -d --wait --wait-timeout 1200 --no-deps neoforge
+   ```
+4. Prove the base again:
+   - The neoforge config hash prefix is back to `e75fa1f0`:
+     `docker inspect -f '{{index .Config.Labels "com.docker.compose.config-hash"}}' <nf neoforge container> | cut -c1-8`.
+   - The other services' container IDs are unchanged. Compare the lines that are not neoforge with the S4 BEFORE list:
+     `diff <(grep -v neoforge "$STAGE/ids-before.txt") <(docker ps -a --filter label=com.docker.compose.project=geldar-nf --format '{{.ID}} {{.Names}}' | grep -v neoforge | sort)`
+     Expected: no output.
+   - The Bodies rejoin, and their `ownership_lookups` lines go back to `unknown` (expected: the counters show `unknown`
+     growing again). Use S5 item 1 to read them.
+   - The neoforge log no longer shows the block-owner lifecycle: `docker logs --since 15m <nf neoforge container> 2>&1 | grep -c 'geldar_neoforge block owner on'` is `0`.
+   - The export is off: `grep -c 'geldar_neoforge export enabled'` is `0` (the log shows `geldar_neoforge export disabled`).
+5. The NATS grants added in S1 may stay: they are harmless without the responder, since the mod's subscribe is unused.
+   Removing them is S1's rollback, done only if the owner asks. Stored events stay in the database and the stream. The
+   data file `geldar/blockowner.log` stays on the volume; nothing reads it while the feature is off.
 
 Tell geldar-69 what state the node is in, with the step log attached.
 
