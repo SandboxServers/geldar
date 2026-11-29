@@ -1,0 +1,16 @@
+# The instinct connection key for the Colo MCP (opt-in). The MCP reads the key from GELDAR_MCP_INSTINCT_KEY_FILE; with no
+# key file loaded, no connection is an instinct connection. Selected with GELDAR_COLO_EXTRA_OVERLAY=compose/opt-in/colo-mcp-instinct.yml
+# (deploy/common.sh passes it to docker compose). GELDAR_COLO_EXTRA_OVERLAY takes one file or several separated by colons.
+# The file compose/secrets/mcp-instinct-key.txt MUST exist before this overlay is selected. A missing file stops compose, and an
+# unusable file (not printable ASCII, under 32 characters, or empty; one trailing LF is stripped) refuses the MCP start-up.
+# The key value is never in the repo. Only the geldar-mcp service changes; colo.yml has none of these lines.
+# Operator steps (create the file, give the same key to the Mind host, select or remove this overlay): docs/runbooks/colo-deploy.md.
+services:
+  geldar-mcp:
+    environment:
+      GELDAR_MCP_INSTINCT_KEY_FILE: /run/secrets/mcp-instinct-key.txt
+    secrets: [mcp-instinct-key.txt]
+
+secrets:
+  mcp-instinct-key.txt:
+    file: ./secrets/mcp-instinct-key.txt
