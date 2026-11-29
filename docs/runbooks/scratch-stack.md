@@ -11,7 +11,7 @@ sources: [../../deploy/scratch/scratch.sh, compose/opt-in/scratch.yml, shards/ch
 # Scratch stack
 
 The NATS auth generator (`./geldar.ps1 shard nats-auth phase0`) must never run in the live checkout: it would write scratch
-passwords into that checkout's `compose/secrets/`. The guard enforces this. In a git checkout (a `.git` entry exists),
+passwords into that checkout's `compose/secrets/`. The guard enforces this. In a git checkout (a `.git` entry exists in the directory that holds `geldar.ps1`; a worktree's `.git` file counts too),
 `--scratch` is refused and writes nothing, and a run with no flag is refused too. `--local` is the local desktop phase0
 stack and works in a checkout. Scratch runs use `--scratch` inside a clean `git archive` export, as the steps below say.
 
@@ -441,7 +441,7 @@ terminal, a chat or a report.
 - free disk is at least 20 GB on both the repo filesystem and Docker's data root (`docker info`, `DockerRootDir`).
   The smaller of the two figures counts.
 
-The script prints the figures before deciding. It also refuses (exit 1) if the project already has containers or if a
+On the Windows desktop the RAM figure is tight: the item-2 recipe card records 10.6 GB free against the 10 GB floor (`docs/analysis/harness/work-packets-item2-scratch-stack.md`, Step 4). The script prints the figures before deciding. It also refuses (exit 1) if the project already has containers or if a
 secrets directory from an earlier `up` still exists. Run `down` first.
 
 ## Resource caps
@@ -471,7 +471,7 @@ Run one scratch stack at a time. Its ports are 15432 (Postgres), 14222 and 18222
 35565 (Velocity). Override them with `SCRATCH_PG_PORT`, `SCRATCH_NATS_PORT`, `SCRATCH_NATS_MON_PORT` and `SCRATCH_MC_PORT`.
 The secrets directory is `${XDG_STATE_HOME:-$HOME/.local/state}/geldar-scratch/scratch-<suffix>`, mode 0700.
 `SCRATCH_NATS_AUTH_DIR` and `XDG_STATE_HOME` must be absolute paths on one line (`/...` on the node); the script exits 2
-on a relative path or a newline and starts nothing.
+on a relative path or a newline and starts nothing. `SCRATCH_NATS_AUTH_DIR` also refuses backslashes, quotes and dollar signs, so on Windows give it with forward slashes (`C:/...`).
 
 ## Migrations
 

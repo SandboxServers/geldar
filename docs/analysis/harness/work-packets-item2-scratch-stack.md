@@ -107,7 +107,8 @@ cd ..
 
 ```powershell
 $exp = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ('item2-export-' + [guid]::NewGuid()))
-git archive -o (Join-Path $env:TEMP 'item2-export.tar') HEAD   # a clean archive with no .git (geldar.ps1 names this form)
+git fetch origin
+git archive -o (Join-Path $env:TEMP 'item2-export.tar') origin/main   # a clean archive of main, with no .git
 tar -xf (Join-Path $env:TEMP 'item2-export.tar') -C $exp.FullName
 Push-Location $exp.FullName
 ./geldar.ps1 shard nats-auth phase0 --scratch --subject-shard scratch-item2   # writes into compose/secrets/ of the export, not the export root
@@ -124,6 +125,8 @@ Copy-Item (Join-Path $secrets 'nats-auth.conf'),(Join-Path $secrets 'nats-paper.
 `--subject-shard scratch-item2` (`Get-SubjectShard` in `geldar.ps1`) changes only the subject prefix of the table. The compose file and the `seed` user stay phase0's, so `nats-seed.txt` is still written. It is refused without `--scratch`, with `--local`, for any shard but phase0, and for a name that does not match `^scratch-[a-z0-9-]+$`; a refused run writes nothing.
 
 The generator (`geldar.ps1`, `shard nats-auth`) writes each NATS user to `compose/secrets/nats-<user>.txt` and the server config to `compose/secrets/nats-auth.conf`, so the copy source is `compose/secrets/`. Step 4 reads the five `NATS_FILES` from `$authDir`; step 6 reads `nats-body.txt` from it. Step 2 passed on the desktop as ops ran it (see "Observed"); the copy source above is the corrected one.
+
+`shard nats-auth phase0 --scratch` refuses to run where a `.git` entry exists in the directory that holds `geldar.ps1` (`Assert-NatsAuthIntent` in `geldar.ps1`). A git worktree has a `.git` file, so it is refused there too, and the generator runs only in the export.
 
 **Blocked (run 2): do not run step 2 as written for this stack.** The harness runs as shard `scratch-item2` and the body user subscribes to `geldar.scratch-item2.*`. `shard nats-auth phase0 --scratch` writes grants with `geldar.phase0.` prefixes, so the body user is refused on every `geldar.scratch-item2.*` subject: six unhandled PermissionViolationErrors on run 2. A body user granted for one shard prefix is refused on any other.
 
@@ -142,7 +145,7 @@ The generator (`geldar.ps1`, `shard nats-auth`) writes each NATS user to `compos
 ### 4. Bring up the stack
 
 ```powershell
-$env:SCRATCH_NATS_AUTH_DIR = $authDir                # absolute path, no newline
+$env:SCRATCH_NATS_AUTH_DIR = $authDir -replace '\\', '/'   # absolute path, no newline; scratch.sh up rejects backslashes
 sh deploy/scratch/scratch.sh config item2            # render the compose file, check the ports (RCON: 127.0.0.1:35575 -> 25575)
 sh deploy/scratch/scratch.sh up item2                # gates, then the stack, with --build
 sh deploy/scratch/scratch.sh status item2
@@ -152,7 +155,7 @@ sh deploy/scratch/scratch.sh status item2
 
 `up` runs the gate first (`gate()` in `deploy/scratch/scratch.sh`): free RAM at least 10 GB and free disk at least 20 GB, the smaller of the repo drive and the Docker root. On Docker Desktop for Windows the Docker root from `docker info` is a path inside the Linux VM, not a host path. The gate then reads the disk figure from the repo checkout and prints `gate: disk figure from the repo checkout <repo> (docker root <root> is not a host path)`. The thresholds do not change, and a Linux host whose Docker root is a real directory keeps the old output. If neither figure can be read, the gate refuses as before, exit 3.
 
-Desktop figures as ops reported them: C: free 29.6 GB; the RAM gate read 10.6 GB against the 10 GB minimum, a margin of 0.6 GB. The repo rule is to keep C: above 20 GB free, so the disk side has a 9.6 GB margin. Before the fix, `up item2` exited 3 with `gate: could not read free RAM or free disk as numbers (Docker root: '/var/lib/docker'); nothing started`, and nothing was started.
+Desktop figures as ops reported them: C: free 29.6 GB; the RAM gate read 10.6 GB against the 10 GB minimum, a margin of 0.6 GB. On Windows the RAM figure is PowerShell's `FreePhysicalMemory` (`deploy/scratch/gate.sh`). The repo rule is to keep C: above 20 GB free, so the disk side has a 9.6 GB margin. Before the fix, `up item2` exited 3 with `gate: could not read free RAM or free disk as numbers (Docker root: '/var/lib/docker'); nothing started`, and nothing was started.
 
 **Unverified:** the `up` run on this desktop; the state root path (`$XDG_STATE_HOME` or `$HOME/.local/state`, `docs/runbooks/scratch-stack.md`) on Windows; the uid check the runbook describes for accounts whose uid differs from the image's (`SCRATCH_RUN_UID`).
 
@@ -207,7 +210,7 @@ The `test:live` script runs `vitest run --config vitest.live.config.ts` over `te
 
 ## What to check afterwards
 
-1. The test passes once. A skip is not a pass (stop list item 6).
+1. The test passes once. A skip is not a pass (stop list item 6). The pass criteria are the test's own assertions: `checkRow` on each row in `SETUP_ROWS` (gift and fight), `checkMine` on the `mine-once` result, and `checkXp` on the mining XP before and after (`golem/test/live/item2-observations.live.test.ts` lines 147-172; the `checkRow` and `checkXp` helpers are in `item2-harness.ts`). The file has no separate gate-count criterion.
 2. The gift and fight rows each show the observation kind the row requires (`property_broken` is not in this run; `gift_received` and `fight_seen` are). `checkRow` in `item2-harness.ts` gives the message for each row.
 3. The XP check passes: `proficiency` for `ag_item2_01` in domain `mining` rises after `mine-once`, and its `xp_evidence` has a new key (the test's `readXp` queries these two tables). The eventsink is expected to write them; that it does so on this stack is **unverified**.
 4. No `ag_adam_` life appears in the output or the database for this run.
