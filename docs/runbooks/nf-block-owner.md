@@ -65,8 +65,10 @@ Rollback: none (read only). If a base service is not healthy, stop and tell geld
 
 S1 adds two grants to the **neoforge** user in the live `nats-auth.conf`, then sends NATS a SIGHUP. It does not regenerate
 anything and does not touch another user. The grants are the P4-4 generator output (`deploy/nats-auth-nf.ps1`, the
-`neoforge` entry): `Sub` on `geldar.nf.blockowner.query`, and `Pub` on `geldar.nf.blockowner.changed`. Copy the two
-subjects from the generator; do not retype them. The method is the one N1 in [nf-rangers.md](nf-rangers.md) uses.
+`neoforge` entry at line 55): `Sub` on `geldar.nf.blockowner.query`, and `Pub` on `geldar.nf.blockowner.changed`. Copy the
+two subjects from the generator; do not retype them. The live file has one line per user (the generator's format), so the
+edit is a sed confined to the line that starts `{ user: "neoforge"`. The method is the one N1 in [nf-rangers.md](nf-rangers.md)
+uses.
 
 1. Re-measure: `docker stats --no-stream` and `free -m` (available above 30000 MiB, as N1 step 0). Record both.
 2. Stage a copy of the live conf. Never edit the live file:
@@ -77,25 +79,40 @@ subjects from the generator; do not retype them. The method is the one N1 in [nf
    sha256sum "$NF_SECRETS_DIR/nats-auth.conf" "$STAGE/nats-auth.live.conf"
    ```
    Expected: `600`, owned by the ops account; the two sha256 values are equal.
-3. Add the two subjects to the neoforge user's lines only. Use `sed` on a copy, and confirm the match count first:
+3. Count the match points on the staged copy before any edit. Each expected value is required; any other value is a STOP:
    ```sh
-   grep -c 'geldar.nf.blockowner' "$STAGE/nats-auth.live.conf"   # expected 0
-   grep -n 'user: *neoforge\|"neoforge"' "$STAGE/nats-auth.live.conf"   # expected one neoforge user block; the exact form is UNVERIFIED on the node
+   grep -c 'geldar.nf.blockowner' "$STAGE/nats-auth.live.conf"                                              # expected 1 (the ranger line: its Sub allow and its PubDeny)
+   grep '{ user: "neoforge"' "$STAGE/nats-auth.live.conf" | grep -c 'geldar.nf.blockowner'                 # expected 0
+   grep '{ user: "mcp"' "$STAGE/nats-auth.live.conf" | grep -c 'geldar.nf.blockowner'                      # expected 0
+   grep -c '{ user: "neoforge", .*publish: { allow: \["geldar\.nf\.\*", ' "$STAGE/nats-auth.live.conf"       # expected 1
+   grep -c '{ user: "neoforge", .*subscribe: { allow: \["geldar\.nf\.maintenance", ' "$STAGE/nats-auth.live.conf"  # expected 1
    ```
-   Then write `$STAGE/nats-auth.new.conf` with the two subjects added to that block only (the sed expression is written
-   by the operator from the live block's shape; it must not touch the `ranger`, `mcp`, `body` or other users).
-4. Validate the new conf with the pinned NATS image, read-only, the same run as N1 step 6 (copy the image line and
-   digest from N1; do not retype the digest):
+4. Write `$STAGE/nats-auth.new.conf`. The sed is confined to the neoforge line (its address), and each substitution
+   anchors on the allow list it extends. The new file is created by `>` under the umask 077 shell, so it is mode 600:
    ```sh
-   docker run --rm --pull never --network none --read-only --entrypoint nats-server -v "$STAGE/nats-auth.new.conf:/etc/nats/nats-auth.conf:ro" <pinned nats image@sha256 from N1> -t -c /etc/nats/nats-auth.conf
+   sed -e '/^ *{ user: "neoforge",/{' \
+     -e 's/\(publish: { allow: \[\)\("geldar\.nf\.\*", \)/\1\2"geldar.nf.blockowner.changed", /' \
+     -e 's/\(subscribe: { allow: \[\)\("geldar\.nf\.maintenance", \)/\1\2"geldar.nf.blockowner.query", /' \
+     -e '}' "$STAGE/nats-auth.live.conf" > "$STAGE/nats-auth.new.conf"
+   grep '{ user: "neoforge"' "$STAGE/nats-auth.new.conf" | grep -c 'geldar.nf.blockowner.changed'   # expected 1
+   grep '{ user: "neoforge"' "$STAGE/nats-auth.new.conf" | grep -c 'geldar.nf.blockowner.query'     # expected 1
+   grep -c 'geldar.nf.blockowner' "$STAGE/nats-auth.new.conf"                                        # expected 2 (the ranger line and the neoforge line)
+   ```
+   A count that is not 1 on the neoforge lines (or a sed error): STOP, the live shape differs from the generator.
+5. Validate the new conf with the pinned NATS image, read-only, no network, the conf mounted read only. Use the image line
+   and digest of N1 step 6 (copy them from there; do not retype the digest):
+   ```sh
+   docker run --rm --pull never --network none --read-only --entrypoint nats-server -v "$STAGE/nats-auth.new.conf:/etc/nats/nats-auth.conf:ro" <pinned nats image@sha256 from N1 step 6> -t -c /etc/nats/nats-auth.conf
    ```
    Expected: the config test passes and prints no password.
-5. Redacted diff. It must show only the neoforge user's line (or lines) changed:
+6. Redacted diff, in the N1 form. It must show exactly one changed line pair:
    ```sh
-   diff <(sed -E 's/(password|pass|token)[^,;]*/\1 <redacted>/Ig' "$STAGE/nats-auth.live.conf") <(sed -E 's/(password|pass|token)[^,;]*/\1 <redacted>/Ig' "$STAGE/nats-auth.new.conf")
+   diff <(sed -E 's/password: "[^"]*"/password: "<redacted>"/' "$STAGE/nats-auth.live.conf") <(sed -E 's/password: "[^"]*"/password: "<redacted>"/' "$STAGE/nats-auth.new.conf")
    ```
-   Expected: one or two changed lines, both in the neoforge user's permission block. Any other line: stop.
-6. Backup with a timestamp, then replace the live file, then reload:
+   Expected: one `<` line and one `>` line, both the `{ user: "neoforge"` line; the `>` line gains
+   `"geldar.nf.blockowner.changed"` in its publish allow and `"geldar.nf.blockowner.query"` in its subscribe allow. Any other
+   line, or a second changed line: stop.
+7. Backup with a timestamp, then replace the live file (`cat` writes the same inode, so mode and owner stay), then reload:
    ```sh
    BAK="$NF_SECRETS_DIR/nats-auth.conf.bak-$(date -u +%Y%m%dT%H%M%SZ)"
    cp -p "$NF_SECRETS_DIR/nats-auth.conf" "$BAK"; sha256sum "$BAK"
@@ -106,56 +123,104 @@ subjects from the generator; do not retype them. The method is the one N1 in [nf
    ```
    Expected: the two sha256 values equal; the NATS log shows a configuration reload (`Reloaded` lines; the exact wording
    is UNVERIFIED on the node: copy it).
-7. Connection counts before and after: `docker logs --tail 50 <nf nats container>` for the connection lines, and the
-   monitoring endpoint on the nf network if N1 step 11 uses one (UNVERIFIED on the node; if N1 does not, record only the
-   logs). The base services must still be connected. A service that lost its connection: go to rollback.
-8. Two checks, both as the grant's own user, using the NATS CLI only if N1 step 11 already does so. If it does not,
-   skip the two checks and write `not run: no NATS CLI check in N1` in the step log:
+8. Connection counts, before step 7 and after the reload. Read the `total` field of the monitoring endpoint, not
+   `num_connections` (with `limit` set, `num_connections` is the page size). Run it in the NATS container, as N1 step 11 does:
+   ```sh
+   docker exec <nf nats container> wget -qO- 'http://127.0.0.1:8222/connz?limit=1' | grep -o '"total": *[0-9]*'
+   docker logs --tail 50 <nf nats container> 2>&1 | grep -i 'connect' | tail -n 5
+   ```
+   Expected: `"total": 21` before and after. The `total` field name is UNVERIFIED on the node (the repo has no other
+   `/connz` check): if the grep prints nothing, STOP and copy the real reply. The base services must still be connected. A
+   total that drops by more than a reconnect, or a service that lost its connection: go to rollback.
+9. Two checks, both as the grant's own user, run the way N1 step 12 runs its client checks (a one-shot client with the
+   password file read only). If N1 step 12 cannot be run on the node, skip the two checks and write
+   `not run: no client check in N1 step 12` in the step log:
    - the **neoforge** user may subscribe `geldar.nf.blockowner.query` and publish `geldar.nf.blockowner.changed`;
-   - the **ranger** user may **not** publish `geldar.nf.blockowner.changed` (the denial the generator keeps: nats-auth-nf.ps1 lines 77-80).
+   - the **ranger** user may **not** publish `geldar.nf.blockowner.changed` (the denial the generator keeps: the ranger
+     entry, generator lines 81-82).
 
-Rollback (S1): restore the backup and reload. Never restart NATS for it.
+Rollback (S1): restore the backup `$BAK` from step 7 and reload. Never restart NATS for it.
 
 ```sh
 cat "$BAK" > "$NF_SECRETS_DIR/nats-auth.conf"
 sha256sum "$NF_SECRETS_DIR/nats-auth.conf" "$BAK"
 docker kill --signal=HUP <nf nats container>
+grep -c 'geldar.nf.blockowner' "$NF_SECRETS_DIR/nats-auth.conf"   # expected 1 (the ranger line only)
+docker exec <nf nats container> wget -qO- 'http://127.0.0.1:8222/connz?limit=1' | grep -o '"total": *[0-9]*'   # expected 21
 ```
 
-Expected after rollback: the two sha256 values equal; the Reloaded line; the Bodies' connections are back.
+Expected after rollback: the two sha256 values equal; the Reloaded line; the count is 1; the total is 21 again; the Bodies'
+connections are back.
 
-## S2. The jar: build, record, place
+## S2. The jar: build on the desktop, record, place
 
-The mod jar reaches the neoforge container through a read-only bind mount: `compose/nf-live.yml` mounts the host file
-named by `NF_MOD_JAR_HOST` (default `./nf-live-unset/geldar-neoforge.jar`) at the path the entrypoint reads. The pin is
-`NF_MOD_SHA256` in the shell, passed to the container as `GELDAR_NF_MOD_SHA256`; the entrypoint checks the jar against it
-(`compose/neoforge/neoforge-entrypoint.sh`). `deploy/nf-deploy.sh` requires `NF_MOD_SHA256` to be 64 lowercase hex digits.
-So the pin is set in the shell that runs compose and must match the file. Nothing is committed for it.
+The mod jar reaches the neoforge container through a read-only bind mount. `compose/nf-live.yml` mounts the host file named by
+`NF_MOD_JAR_HOST` at `/geldar/mods/geldar-neoforge.jar` (`create_host_path: false`, so a missing file stops the start). The
+pin is `NF_MOD_SHA256` in the shell, passed to the container as `GELDAR_NF_MOD_SHA256`. The entrypoint
+(`compose/neoforge/neoforge-entrypoint.sh`) copies the mounted jar into `/data/mods` at every start and refuses a sha256
+mismatch. `deploy/nf-deploy.sh` requires `NF_MOD_SHA256` to be 64 lowercase hex digits. Both values are set in the shell that
+runs compose and are committed nowhere. The pin is an env value: a plain `docker restart` does not pick up a new pin; a
+recreate does (S4).
 
-1. Build from the merge commit of this branch with the existing nf-mod flow. The exact command is UNVERIFIED here: read
-   the header of `deploy/scratch/build-neoforge-mod.sh` (or the build section of `neoforge/README.md`, "Build and run")
-   before running it, and write the command you ran in the step log. The built jar must come from the commit the owner
-   approved, not from a working tree.
-2. Record the new jar's sha256 and the previous one:
+The node has no java, gradle or `.git`. The jar is built on the desktop from a git archive of the owner-approved merge
+commit, never from a working tree. The live jar stays as the rollback copy and is never overwritten: the new jar goes to a
+new path, and `NF_MOD_JAR_HOST` points at it for the next compose command.
+
+1. Build on the desktop, in Git Bash (it provides `sh`, `tar` and `git`). Use the short export path `C:\nf-export`: the
+   desktop C: drive has about 25 GB free. The git archive of main is about 43.5 MB (tar); the part the build needs
+   (`neoforge/`, `plugin/core-common`, `deploy/scratch`) is about 1.1 MB, and the jar is under 1 MB. The real disk cost is the
+   Gradle cache and the NeoForge userdev downloads: a cold build can need several GB (UNVERIFIED; the desktop has a warm
+   cache). The commands, with `<merge sha>` the owner-approved merge commit:
    ```sh
-   sha256sum <new jar>
-   sha256sum "$NF_MOD_JAR_HOST"        # the previous jar, the one the container runs now
+   COMMIT=$(git rev-parse <merge sha>)                       # must print exactly 40 lowercase hex
+   git archive --format=tar --prefix=geldar/ -o C:/nf-export/geldar.tar "$COMMIT"
+   tar -tf C:/nf-export/geldar.tar | grep -E '^/|(^|/)\.\.(/|$)' && { echo 'stop: unsafe entry'; exit 1; }
+   mkdir -p C:/nf-export/src && tar -xf C:/nf-export/geldar.tar -C C:/nf-export/src
+   cd C:/nf-export/src && GELDAR_MOD_BUILD_COMMIT=$COMMIT GELDAR_MOD_BUILD_FROM_EXPORT=1 sh geldar/deploy/scratch/build-neoforge-mod.sh C:/nf-export/out
    ```
-3. Keep the previous jar, then place the new one:
+   The script's usage is `sh deploy/scratch/build-neoforge-mod.sh <absolute-output-dir>` from the export root; the two
+   environment names are the ones its header reads (`GELDAR_MOD_BUILD_COMMIT`, `GELDAR_MOD_BUILD_FROM_EXPORT=1`). It refuses a
+   non-empty output dir. Expected: `C:/nf-export/out` holds `geldar-neoforge.jar`, `geldar-neoforge.jar.sha256` and
+   `geldar-neoforge.build-info` (the build-info records `commit=<sha> (export)`); the export's `neoforge/build/libs` holds
+   exactly one jar.
+2. Record the sha256 of the new jar (desktop) and the live jar (node). The node's operator shell may not hold
+   `NF_MOD_SHA256` or `NF_MOD_JAR_HOST` (UNVERIFIED): derive them read only from the running container, and write only the
+   first 8 characters of the pin in notes:
    ```sh
-   cp -p "$NF_MOD_JAR_HOST" "$NF_MOD_JAR_HOST.bak"
-   cp <new jar> "$NF_MOD_JAR_HOST.new"
-   sha256sum "$NF_MOD_JAR_HOST.new"     # must equal the value from step 2
-   mv "$NF_MOD_JAR_HOST.new" "$NF_MOD_JAR_HOST"
-   sha256sum "$NF_MOD_JAR_HOST" "$NF_MOD_JAR_HOST.bak"
+   sha256sum C:/nf-export/out/geldar-neoforge.jar; wc -c < C:/nf-export/out/geldar-neoforge.jar   # expected under 1048576 bytes
+   NF_ID=$(docker ps -q --filter label=com.docker.compose.project=geldar-nf --filter label=com.docker.compose.service=neoforge)
+   docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$NF_ID" | grep '^GELDAR_NF_MOD_SHA256=' | cut -d= -f2 | cut -c1-8
+   docker inspect -f '{{range .Mounts}}{{if eq .Destination "/geldar/mods/geldar-neoforge.jar"}}{{.Source}}{{end}}{{end}}' "$NF_ID"
+   sha256sum "<bind source printed above>" | cut -c1-8
    ```
-4. Set the pin for the next compose command: `export NF_MOD_SHA256=<the new sha256>` (64 lowercase hex). Write the value
-   in the step log; it is not a secret.
+   Expected: the last two outputs print the same 8 characters (the live jar is the 783132-byte file that starts `03ed8dc6`).
+   An empty pin or an empty bind source: STOP.
+3. Copy the desktop jar to the node at a new path, owner only (mode 600, owner the ops account). The transfer method is
+   UNVERIFIED here; it writes to a `.part` file, never to the live path:
+   ```sh
+   umask 077; export NEW_DIR="$HOME/nf-mod-block-owner"; mkdir -p "$NEW_DIR"; export NEW_JAR="$NEW_DIR/geldar-neoforge.jar"
+   test ! -e "$NEW_JAR" && echo 'new path is free'
+   # copy C:/nf-export/out/geldar-neoforge.jar to "$NEW_JAR.part" by the ops channel
+   chmod 600 "$NEW_JAR.part"
+   sha256sum "$NEW_JAR.part"                 # must equal the desktop sha256 from step 2
+   mv "$NEW_JAR.part" "$NEW_JAR"
+   stat -c '%a %U %s %n' "$NEW_JAR"          # expected 600, the ops account, the desktop size
+   ```
+   Then delete the desktop export: `rm -rf C:/nf-export` (the tar, the source and the output).
+4. Set the new path and the new pin for the next compose command. Both are shell values; S4 applies them:
+   ```sh
+   export NF_MOD_JAR_HOST="$NEW_JAR"
+   export NF_MOD_SHA256=<the sha256 of the new jar from step 3>          # 64 lowercase hex
+   sha256sum "<live jar path from step 2>" | cut -c1-8                      # still 8 characters as in step 2: the live jar is untouched
+   ```
+   Record the new pin value in the step log; it is not a secret.
 
-Expected: the new file's sha256 equals the value recorded in step 2; the `.bak` equals the previous sha256 value.
+Expected: the new file's sha256 equals the desktop value from step 2 and `NF_MOD_SHA256`; the live jar's first 8 characters
+are unchanged. The container still runs the old jar until S4.
 
-Rollback (S2): `mv "$NF_MOD_JAR_HOST.bak" "$NF_MOD_JAR_HOST"` and set `NF_MOD_SHA256` back to the previous sha256. The
-neoforge container still runs the old jar until S4, so nothing changes before the restart.
+Rollback (S2): the live jar was not touched. Point the shell back at it, with its own hash as the pin:
+`export NF_MOD_JAR_HOST="<live jar path>"` and `export NF_MOD_SHA256="$(sha256sum "<live jar path>" | cut -d' ' -f1)"`
+(its first 8 characters must match step 2). Then remove the new jar only if the owner asks: `rm "$NEW_JAR"`.
 
 ## S3. The flag: `blockowner.enabled=true`
 
