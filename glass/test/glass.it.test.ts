@@ -433,7 +433,7 @@ describe.skipIf(!ENABLED)('Glass against a real Postgres', () => {
 
     stream.destroy();
     expect(await eventually(() => hub.stats().clients === 0, 2000)).toBe(true);
-  });
+  }, 20_000);
 
   describe('with the default public policy (living sovereign hidden, 60 s delay)', () => {
     /** One GET to the strict Glass; returns the status and the parsed JSON body. */

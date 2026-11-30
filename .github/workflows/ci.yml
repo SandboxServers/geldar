@@ -2,7 +2,10 @@
 # check, `ci gate`, which passes only when every job below passed. There is no workflow-level paths filter, so
 # `ci gate` always reports. Instead the `changes` job diffs the change against its base: when every changed path is
 # documentation (docs/**, or Markdown outside prompts/; tools/repo-checks/src/docs-only.ts), the heavy jobs are
-# skipped and the gate accepts "skipped" for them. `typescript` always runs, because its tests read docs/.
+# skipped and the gate accepts "skipped" for them. `typescript` always runs, because its tests read docs/, except on
+# a push already verified by a passed merge-queue run.
+# A push to main repeats the merge-queue run on the same SHA: when a merge-queue run already passed on it, the
+# `verify` job sets already_verified, the heavy jobs skip, and `ci gate` passes with a skipped line naming that run.
 # workflow_dispatch, or a base that cannot be fetched, runs the whole suite. A job whose part of the repo does
 # not exist yet (plugin/, compose/) says so and passes; the packet that creates
 # that part makes the job do real work. Mirrors `./geldar.ps1 check`, except
@@ -30,6 +33,8 @@ jobs:
     name: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
     outputs:
       docs_only: ${{ steps.classify.outputs.docs_only }}
     steps:
@@ -59,9 +64,49 @@ jobs:
           fi
           git diff --no-renames --name-only "$base" HEAD > "$RUNNER_TEMP/changed.txt"
           node tools/repo-checks/src/docs-only.ts < "$RUNNER_TEMP/changed.txt" | tee -a "$GITHUB_OUTPUT"
+  # A push to main repeats the merge-queue run on the same commit. If a merge-queue run of this workflow already
+  # succeeded on github.sha, the heavy jobs are skipped and `ci gate` reports why. Fail-safe: any error or
+  # unexpected reply leaves already_verified=false, so the whole suite runs. Other events never set it.
+  # No checkout: the job only asks the API, so `typescript` waits for a runner start, not for `changes`.
+  verify:
+    name: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      actions: read
+    outputs:
+      already_verified: ${{ steps.verified.outputs.already_verified || 'false' }}
+      verified_run: ${{ steps.verified.outputs.verified_run }}
+    steps:
+      - name: a passed merge-queue run already covers this SHA (push to main only)
+        id: verified
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          verified=false
+          run_id=
+          if [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] && out=$(gh api --method GET "repos/$REPO/actions/workflows/ci.yml/runs" \
+              -f event=merge_group -f status=success -f head_sha="$SHA" -f per_page=30 \
+              --jq "[.workflow_runs[] | select(.head_sha == \"$SHA\" and .event == \"merge_group\" and .conclusion == \"success\")] | first | .id // empty" \
+              2>"$RUNNER_TEMP/verified.err"); then
+            if [[ "$out" =~ ^[1-9][0-9]*$ ]]; then verified=true; run_id=$out; fi
+          fi
+          if [ "$verified" = true ]; then
+            echo "merge-queue run $run_id passed on $SHA; the push run will skip its heavy jobs"
+          else
+            echo "::notice::no passed merge-queue run for $SHA (or the check failed); running the whole suite"
+            cat "$RUNNER_TEMP/verified.err" 2>/dev/null || true
+          fi
+          echo "already_verified=$verified" >> "$GITHUB_OUTPUT"
+          echo "verified_run=$run_id" >> "$GITHUB_OUTPUT"
 
   typescript:
     name: typescript
+    needs: verify
+    if: needs.verify.outputs.already_verified != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -87,8 +132,8 @@ jobs:
 
   plugin:
     name: plugin
-    needs: changes
-    if: needs.changes.outputs.docs_only != 'true'
+    needs: [changes, verify]
+    if: needs.changes.outputs.docs_only != 'true' && needs.verify.outputs.already_verified != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -123,8 +168,8 @@ jobs:
   # shows a network error (never for a test failure). Gradle's dependency cache is kept by setup-gradle, as in `plugin`.
   neoforge:
     name: neoforge
-    needs: changes
-    if: needs.changes.outputs.docs_only != 'true'
+    needs: [changes, verify]
+    if: needs.changes.outputs.docs_only != 'true' && needs.verify.outputs.already_verified != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -198,8 +243,8 @@ jobs:
 
   compose:
     name: compose
-    needs: changes
-    if: needs.changes.outputs.docs_only != 'true'
+    needs: [changes, verify]
+    if: needs.changes.outputs.docs_only != 'true' && needs.verify.outputs.already_verified != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -273,8 +318,8 @@ jobs:
 
   sql:
     name: sql
-    needs: changes
-    if: needs.changes.outputs.docs_only != 'true'
+    needs: [changes, verify]
+    if: needs.changes.outputs.docs_only != 'true' && needs.verify.outputs.already_verified != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     services:
@@ -319,8 +364,8 @@ jobs:
 
   images:
     name: images
-    needs: changes
-    if: needs.changes.outputs.docs_only != 'true'
+    needs: [changes, verify]
+    if: needs.changes.outputs.docs_only != 'true' && needs.verify.outputs.already_verified != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -351,8 +396,8 @@ jobs:
 
   integration:
     name: integration
-    needs: changes
-    if: needs.changes.outputs.docs_only != 'true'
+    needs: [changes, verify]
+    if: needs.changes.outputs.docs_only != 'true' && needs.verify.outputs.already_verified != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:
@@ -471,20 +516,41 @@ jobs:
   gate:
     name: ci gate
     if: always()
-    needs: [changes, typescript, plugin, neoforge, compose, sql, images, integration]
+    needs: [changes, verify, typescript, plugin, neoforge, compose, sql, images, integration]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
-      - name: every job passed (a docs-only change may skip the heavy jobs)
+      - name: every job passed (a docs-only change may skip the heavy jobs; a verified push skips them all)
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
           CHANGES: ${{ needs.changes.result }}
           TYPESCRIPT: ${{ needs.typescript.result }}
           DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
+          VERIFIED: ${{ needs.verify.outputs.already_verified }}
+          VERIFIED_RUN: ${{ needs.verify.outputs.verified_run }}
         run: |
-          echo "job results: $RESULTS (docs only: ${DOCS_ONLY:-unset})"
-          if [ "$CHANGES" != success ] || [ "$TYPESCRIPT" != success ]; then
-            echo "::error::changes ($CHANGES) and typescript ($TYPESCRIPT) must succeed on every change"
+          echo "job results: $RESULTS (docs only: ${DOCS_ONLY:-unset}, already verified: ${VERIFIED:-unset})"
+          if [ "$CHANGES" != success ]; then
+            echo "::error::changes ($CHANGES) must succeed on every change"
+            exit 1
+          fi
+          if [ "$VERIFIED" = true ]; then
+            if [ -z "$VERIFIED_RUN" ]; then
+              echo "::error::verified without a run id"
+              exit 1
+            fi
+            # Only `skipped` is allowed here, and only because the heavy jobs were skipped as already verified.
+            for r in $RESULTS; do
+              if [ "$r" != success ] && [ "$r" != skipped ]; then
+                echo "::error::a job failed on a verified push ($r)"
+                exit 1
+              fi
+            done
+            echo "skipped: the merge-queue run for this SHA passed (run $VERIFIED_RUN)" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ "$TYPESCRIPT" != success ]; then
+            echo "::error::typescript ($TYPESCRIPT) must succeed on every change"
             exit 1
           fi
           for r in $RESULTS; do
