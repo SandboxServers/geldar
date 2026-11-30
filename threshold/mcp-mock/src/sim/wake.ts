@@ -9,6 +9,7 @@ export type WakeReason =
   | 'new_agent_nearby'
   | 'proposal'
   | 'day_night'
+  | 'human_chat_nearby'
   | 'intent_run_too_long'
   | 'timeout';
 
@@ -38,6 +39,8 @@ export interface WakeEvent {
     | 'plan_progress';
   /** For speech: was the agent addressed directly? */
   addressed?: boolean;
+  /** For speech: was the speaker a person rather than an agent? Set from the speaker's name. */
+  human?: boolean;
   /** For agent_approached: how far away the other agent is. */
   distance?: number;
   /** For intent_finished: how the intent ended; an absent value counts as completed. */
@@ -65,7 +68,13 @@ export interface SuppressedWake {
   /** The event's kind. */
   kind: string;
   /** Why it was held back. */
-  reason: 'overheard_chatter' | 'not_in_wake_on' | 'not_in_interests' | 'min_spacing' | 'reflex';
+  reason:
+    | 'overheard_chatter'
+    | 'not_in_wake_on'
+    | 'not_in_interests'
+    | 'min_spacing'
+    | 'reflex'
+    | 'human_chat_rate';
   /** The event's atMs. */
   atMs: number;
 }
@@ -96,7 +105,12 @@ export interface WakeInput {
   config: WakeConfig;
   /** Seqs already recorded as suppressed, so they are not recorded twice. */
   alreadySuppressed: ReadonlySet<number>;
+  /** When the last human-chat wake fired, or null. At most one such wake per HUMAN_CHAT_WINDOW_MS. */
+  lastHumanChatWakeMs?: number | null;
 }
+
+/** The least gap between two wakes for human chat (a line from a person, not addressed to the agent). */
+export const HUMAN_CHAT_WINDOW_MS = 10_000;
 
 /** Highest first. */
 const PRIORITY: readonly WakeReason[] = [
@@ -108,6 +122,7 @@ const PRIORITY: readonly WakeReason[] = [
   'new_agent_nearby',
   'proposal',
   'day_night',
+  'human_chat_nearby',
 ];
 
 interface Candidate {
@@ -179,6 +194,7 @@ export function evaluateWake(i: WakeInput): WakeDecision {
   };
 
   const survivors: Candidate[] = [];
+  const humanChat: WakeEvent[] = [];
   for (const e of i.events) {
     if (e.kind === 'action' || e.kind === 'action_failed') {
       // Per-action outcomes are news for the log, never a reason to wake (C5-02).
@@ -186,8 +202,13 @@ export function evaluateWake(i: WakeInput): WakeDecision {
     }
     if (e.kind === 'reflex') {
       note(e, 'reflex');
-    } else if (e.kind === 'speech' && e.addressed !== true) {
+    } else if (e.kind === 'speech' && e.addressed !== true && e.human !== true) {
       note(e, 'overheard_chatter');
+    } else if (e.kind === 'speech' && e.addressed !== true) {
+      // A person's line, not addressed: it wakes only within the window rule below.
+      if (!passesWakeOn(e)) note(e, 'not_in_wake_on');
+      else if (!i.interests.includes('directly_addressed')) note(e, 'not_in_interests');
+      else humanChat.push(e);
     } else if (e.kind === 'intent_finished') {
       survivors.push({ event: e, reason: finishReason(e) });
     } else if (!passesWakeOn(e)) {
@@ -200,11 +221,23 @@ export function evaluateWake(i: WakeInput): WakeDecision {
   }
 
   let recheckAtMs: number | null = null;
+  if (humanChat.length > 0) {
+    const last = i.lastHumanChatWakeMs ?? null;
+    const windowEnd = last === null ? null : last + HUMAN_CHAT_WINDOW_MS;
+    if (windowEnd !== null && i.nowMs < windowEnd) {
+      // Held to the window's end: the lines stay in the log, and the recheck wakes for them then.
+      for (const e of humanChat) note(e, 'human_chat_rate');
+      recheckAtMs = windowEnd;
+    } else {
+      for (const e of humanChat) survivors.push({ event: e, reason: 'human_chat_nearby' });
+    }
+  }
   if (survivors.length > 0) {
     const finished = survivors.some((c) => c.event.kind === 'intent_finished');
     if (i.lastWakeMs !== null && i.nowMs - i.lastWakeMs < i.config.minSpacingMs && !finished) {
       for (const c of survivors) note(c.event, 'min_spacing');
-      recheckAtMs = i.lastWakeMs + i.config.minSpacingMs;
+      const spacingEnd = i.lastWakeMs + i.config.minSpacingMs;
+      recheckAtMs = recheckAtMs === null ? spacingEnd : Math.min(recheckAtMs, spacingEnd);
     } else {
       const reasons = new Set(survivors.map((c) => c.reason));
       // Every candidate reason is in PRIORITY, so the fallback only satisfies the type checker.
